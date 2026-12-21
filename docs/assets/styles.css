@@ -1057,6 +1057,55 @@ main[id] { scroll-margin-top: 80px; }
   color: var(--text-2);
 }
 
+/* ---------- 联系开发者 ---------- */
+
+.contact-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: clamp(28px, 5vw, 64px);
+  align-items: center;
+  padding: clamp(28px, 5vw, 48px);
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  background: var(--surface);
+}
+.contact-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 18px;
+}
+.contact-copy h2 { font-size: clamp(2rem, 3.6vw, 2.8rem); }
+.contact-lead {
+  max-width: 560px;
+  font-size: .98rem;
+  line-height: 1.75;
+  color: var(--text-2);
+}
+.contact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.qr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: clamp(210px, 22vw, 250px);
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--shadow-card);
+}
+.qr-card img { width: 100%; height: auto; border-radius: 12px; }
+.qr-card figcaption {
+  font-size: .78rem;
+  line-height: 1.5;
+  text-align: center;
+  color: #56564f;
+}
+
 /* ---------- 页脚 ---------- */
 
 .site-footer {
@@ -1158,6 +1207,8 @@ main[id] { scroll-margin-top: 80px; }
 @media (max-width: 700px) {
   .feature-grid { grid-template-columns: minmax(0, 1fr); }
   .footer-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .contact-card { grid-template-columns: minmax(0, 1fr); }
+  .qr-card { width: min(240px, 100%); margin-inline: auto; }
 }
 
 @media (max-width: 560px) {
