@@ -1,0 +1,44 @@
+# ===== 依赖与虚拟环境 =====
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.tsbuildinfo
+
+# ===== 构建产物与本地模型 / 二进制 =====
+# 这些目录体积很大（模型约 3.4 GB、打包产物约 4 GB），不纳入 Git。
+dist-renderer/
+release/
+packaging/
+backend/models/
+backend/breeze/
+wechatauto_logs/
+build/*
+!build/icon.ico
+!build/icon.png
+!build/icon-256.png
+*.exe
+*.dll
+*.gguf
+*.onnx
+*.breeze
+*.log
+*.tmp
+
+# 构建日志（保留截图本体，仅忽略日志）
+screenshots/*.log
+
+# ===== 本地配置与密钥 =====
+.env
+.env.*
+config.json
+credential.json
+*.dpapi
+
+# ===== 系统与编辑器文件 =====
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/

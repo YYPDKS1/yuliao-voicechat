@@ -1,0 +1,257 @@
+# 语聊 · VoiceChat 2.0.1
+
+> **官网**：<https://yypdks1.github.io/yuliao-voicechat/>　|　**源码**：<https://github.com/YYPDKS1/yuliao-voicechat>
+
+一款简约黑白（ChatGPT 风格）的 Windows 桌面语音聊天应用：**对话走 DeepSeek 流式 API，语音识别（SenseVoice）与语音合成（Breeze TTS 2）全部在本机离线运行**，模型与推理运行时随安装包内嵌，装好即用。支持类似 ChatGPT 的**全屏沉浸式语音通话**（动态光球、实时字幕、连续对话、随时语音打断）、12 种预设音色与 7 种声音风格；2.0.0 新增**电脑模式**——DeepSeek 可以看见你的电脑屏幕，并通过鼠标、键盘、打开应用等工具替你完成电脑任务，文字聊天与沉浸式语音通话中都可以使用；2.0.1 修复了**切换或设置音色后声音音色不稳定的问题**，并且语音合成响应明显更快。
+
+- 仓库只包含源码、脚本、测试、官网与少量截图；模型、Breeze 运行时、Electron 依赖、打包产物与安装包体积过大，已通过 `.gitignore` 排除。本地构建或从 [Releases](https://github.com/YYPDKS1/yuliao-voicechat/releases) 获取安装包。
+- 安装包：`release/VoiceChat-Setup-2.0.1.exe`（Windows 10/11 x64，3,660,118,280 字节 / 约 3.41 GiB，安装后约 4.1 GiB）
+- 安装包 SHA-256：`C03E1084465331E1CEF64EA2A26B5B3A20D5AE3F48077A6B771432AA500A0629`（未做代码签名，SmartScreen 提示属正常）
+- 语音合成：**Breeze TTS 2**（BreezeBlue 3B 双语自然语言音色设计模型，Q8_0 GGUF，经社区 C++ Vulkan 运行时在本机推理）
+- 应用图标：黑底白色声波，与界面 Logo 一致
+- 未配置代码签名：首次运行 SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”即可
+
+### 2.0.1 更新：固定音色，声音不再忽变
+
+- **问题原因**：Breeze TTS 2 是“音色设计”模型——每次请求只凭文字描述和随机噪声重新“设计”一个声音，并没有固定的说话人。此前每次朗读都把“音色描述 + 风格提示”作为描述直接送进模型：流式回复会被拆成多段 TTS 请求（第一句 + 后续合并段落），每段、每条回复、每次试听都会重新设计一次音色，所以听起来音色、年龄感、音质会飘；而且每次都要走较慢的设计推理。
+- **修复方式**：现在每个基础音色只“定妆”一次，并保存为 Breeze 的固定音色锚点（`voices-dir` 下的 `<id>.breeze`）：
+  - 12 个预设音色的锚点已经提前生成并随安装包内置，首次启动自动安装到 `%LOCALAPPDATA%\VoiceChat\engine\breeze-voices`；首次合成不需要现场设计，直接使用固定音色。
+  - 自定义音色描述在首次试听/朗读时自动生成一次锚点并持久化；同一段描述之后的所有请求共用这个锚点。修改描述会生成新的音色锚点，清空自定义描述则回到所选预设音色的锚点。
+  - 正式合成时只传 `voice_id`：选择「自然」风格时是纯音色克隆；选择其他声音风格时，风格提示只作为“表演/语气指导”，不再改变说话人音色。预设试听、普通文字朗读、流式分句、重新生成、沉浸式语音通话全部共用同一个锚点，音色保持一致。
+  - 生成锚点失败时会自动回退到旧的设计模式，保证仍能出声，并在日志里记录警告。
+- **额外收益**：预设音色不再每次走慢速的设计推理，合成速度从约 0.1× 实时提升到约 1.2–1.4× 实时（本机实测），首句出声更快；只有第一次使用全新自定义音色描述时需要额外几秒生成锚点。
+- 如果升级后想彻底重建本地音色缓存，删除 `%LOCALAPPDATA%\VoiceChat\engine\breeze-voices` 后重启应用即可（预设锚点会重新从安装目录同步）。
+
+### 2.0.0 更新：电脑模式
+
+- **让 DeepSeek 看见屏幕**：开启电脑模式后，发送任务时应用会截取当前显示器画面（默认主显示器，多显示器可让模型切换）；每执行一步电脑操作后自动重新截图，把最新画面连同操作结果一起交给 DeepSeek 判断下一步。默认对话模型升级为支持图片与工具调用的 `DeepSeek V4.1 Flash`；如果当前选中了不支持看图的 `DeepSeek V4 Pro · 思考`，开启电脑模式时会自动切换到 `DeepSeek V4.1 Flash` 并提示。
+- **让 DeepSeek 操作电脑**：内置 10 个电脑工具——`screenshot`（重新截图/切换显示器）、`mouse_click`（左/右/中键、双击、三击）、`mouse_drag`（拖动）、`mouse_scroll`（滚轮滚动）、`type_text`（直接输入中英文/数字/符号/换行）、`press_key`（单键与组合键，如 `ctrl+c`、`alt+tab`、`win+r`）、`list_windows`（列出可见窗口）、`focus_window`（切换窗口到前台）、`launch_app`（打开应用、文件、网址与系统设置）、`wait`（等待界面响应）。多步任务会自动循环「观察截图 → 调用工具 → 再观察」，最多 30 步，最后用自然语言总结结果。
+- **开启前确认与实时可见**：点击输入框下方「电脑模式」按钮会先弹出确认说明（会看屏幕、会操作鼠标键盘、可随时停止），确认后才开启；开启后输入框上方常驻醒目横幅与 `Ctrl+Alt+Esc 紧急停止` 提示。文字任务运行时右下角出现实时浮层：显示最新截图缩略图、当前步骤与状态、步骤计数以及红色「停止」按钮；回复中会保存可折叠的「电脑操作」步骤面板（每一步的名称、耗时与失败原因）。
+- **语音通话中同样可用**：开启电脑模式后进入沉浸式语音通话，直接说出任务（例如“帮我打开计算器算一下 12 乘 34”），通话界面会进入“正在操作电脑…”状态，在光球旁显示最新屏幕截图画中画与当前步骤；说话/思考/操作电脑过程中都可以随时开口打断、点击「打断」或按 `Esc`。
+- **随时紧急停止**：任务进行中点击浮层/通话里的停止按钮、按 `Esc`，或在任意窗口按全局快捷键 **`Ctrl+Alt+Esc`**，都会立即取消当前任务并释放鼠标按键与修饰键；断线、取消或异常时后端会主动释放 Shift/Ctrl/Alt/Win 等按键，避免卡键。
+- **安全提醒**：截图会发送给你配置的 DeepSeek 接口用于识别界面；开启前请先关闭屏幕上的密码、验证码等敏感内容。应用在系统提示词中约束模型：删除/覆盖文件、发送消息或邮件、付款下单、修改账号密码或系统设置等不可逆或影响他人的操作必须先向你说明并等待确认，且绝不输入密码、验证码、银行卡等敏感信息。电脑模式仍处于辅助操作阶段，建议运行任务时留意屏幕，不要离开。
+- 保留 1.3.0 的全部能力：免点击随时语音打断（barge-in）、流式分句朗读、12 音色 / 7 风格 / 语速预设、全屏沉浸式语音通话、黑白极简浅色/深色界面、麦克风三档采集回退与分因提示。
+
+---
+
+## 1. 安装与首次使用
+
+1. 双击 `release/VoiceChat-Setup-2.0.1.exe`，按向导选择安装目录（支持中文路径；可勾选创建桌面快捷方式）。安装完成后会生成桌面 / 开始菜单快捷方式「语聊」，可勾选立即运行。
+   - 预留约 8 GB 磁盘空间（安装目录约 4.1 GB + 安装包临时文件）。
+2. 首次启动会自动弹出「连接 DeepSeek」对话框：粘贴你自己的 DeepSeek API Key（`sk-...`）并点「保存并开始」。
+   - 还没有 Key：点对话框里的「获取 DeepSeek API Key」或访问 <https://platform.deepseek.com/api_keys> 创建。
+   - 也可以点「稍后再说」，之后在左下角「设置 → 模型与 API」中填写。
+3. 等待左下角变为「本地语音引擎就绪」后即可使用：
+   - **首次启动**：Breeze TTS 2 需要编译 Vulkan 着色器并预热模型，约需 1 分钟（本机实测约 50 秒）；之后每次启动约 6–10 秒就绪。
+   - **文字聊天**：在底部输入框输入内容，按 Enter 发送，Shift+Enter 换行。
+   - **语音聊天**：点输入框左侧麦克风按钮开始说话；说完停顿约 1.5 秒会自动结束录音（可在设置里关闭），识别完成后自动发送并语音播报回复。
+   - **沉浸式语音通话**：点输入框左下角的「语音通话」按钮（或首页的「打个语音电话」卡片）进入全屏通话。像打电话一样直接说，停顿约 0.7 秒自动发送；DeepSeek 回复会边生成边显示为字幕并分句朗读。**思考或说话时直接开口就能打断**（免点击，默认开启），也可以点光球或右侧「打断」按钮；识别中同样可以打断，聆听中点击光球会「立即说完」马上提交。朗读结束后自动重新聆听，连续对话；也可以「暂停 / 继续」，点红色挂断按钮或按 `Esc` 返回聊天；通话记录会完整保存在当前会话中。
+   - **电脑模式**：点输入框下方「电脑模式」按钮（显示器图标），阅读确认说明后点「开启电脑模式」。开启后直接发送或说出任务即可，例如“打开计算器，帮我算 128 乘以 36”“在画图里画一个红色圆圈”“打开设置里的蓝牙页面”。任务运行中右下角会显示实时截图与步骤，随时可点「停止」或按 `Ctrl+Alt+Esc` 中止；再点一次「电脑模式」按钮即可关闭。
+   - 每条回复下方支持「复制 / 朗读（停止朗读）/ 重新生成」。
+
+> 对话与电脑模式需要联网并消耗你自己的 DeepSeek API 额度；语音识别与语音朗读完全在本机离线完成，语音数据不会上传。
+
+## 2. 功能一览
+
+- **DeepSeek 流式对话**：内置 3 个预设——`DeepSeek V4.1 Flash`（快速、非思考，支持看图与电脑操作）、`DeepSeek V4.1 Flash · 思考`（先思考再行动，支持看图与电脑操作）、`DeepSeek V4 Pro · 思考`（更强推理，不支持看图与电脑模式）；支持自定义模型名、思考开关与强度、温度、Base URL、系统提示词，以及「测试连接」。旧版配置里的 `deepseek-v4-flash` 会自动迁移为 `deepseek-flash`。
+- **电脑模式（屏幕视觉 + 电脑操作）**：
+  - **屏幕理解**：每次任务先附上初始屏幕截图；模型每调用一次电脑工具，后端执行后立即重新截图并把最新截图带回下一轮。支持多显示器（截图工具可指定显示器编号），坐标统一换算为当前截图分辨率，兼容高 DPI 缩放。
+  - **10 个电脑工具**：`screenshot`、`mouse_click`、`mouse_drag`、`mouse_scroll`、`type_text`、`press_key`、`list_windows`、`focus_window`、`launch_app`、`wait`。输入文字通过 `SendInput` 的 Unicode 事件直接注入，中文无需切换输入法；打开新应用后会自动检测新窗口并切到前台，方便后续输入。
+  - **执行过程透明**：右下角「DeepSeek 正在操作电脑」浮层实时显示最新截图缩略图、步骤数、当前步骤与停止按钮；消息中的「电脑操作」面板按顺序列出每一步、耗时与错误；最终回复带有「电脑模式」标签。
+  - **流式与思考兼容**：电脑模式支持 `DeepSeek V4.1 Flash · 思考` 的思考过程与多步工具调用；思考内容、`reasoning_content`、流式拼接的 `tool_calls` 都能正确回传。视觉/工具不支持、电脑模式不可用、模型切换等都有明确的状态与提示。
+  - **安全控制**：开启前确认弹窗、常驻横幅、全局紧急停止 `Ctrl+Alt+Esc`、任务取消时清理按键状态；系统提示词要求模型对删除、发送、付款、改密码/系统设置等敏感或不可逆操作先征得你的确认。
+- **沉浸式语音通话（ChatGPT 同款体验）**：
+  - **全屏沉浸界面**：深色纯黑背景 + 单色液态光球，聆听时会跟随真实麦克风音量起伏，思考 / 说话 / 操作电脑时有呼吸与声波脉冲；顶部显示当前模型与音色，保留窗口控制按钮。
+  - **连续对话循环**：聆听 → 本地识别 → DeepSeek 流式回复（字幕实时跟上）→ 本地 Breeze 朗读 → 自动重新聆听；通话模式强制自动朗读与自动续听，不受普通「自动朗读」开关影响（仍使用设置里的音色、语速与自定义音色描述）。
+  - **随时打断（barge-in）**：思考或说话中**直接开口即可打断**（连续语音约 0.3 秒触发，带 0.6 秒预录缓冲，不会漏掉开头；提示“已打断，请继续说…”后停顿约 0.7 秒自动提交下一轮）。识别中可点光球/「打断」取消本次识别并重新聆听；聆听中点击光球可「立即说完」立即提交；思考/说话/电脑操作中也可点光球或「打断」；「暂停 / 继续」随时开关麦克风。免点击打断可在「设置 → 语音」关闭。
+    - 免点击打断依赖系统回声消除：建议佩戴耳机或在「设置 → 语音」关闭该开关（关闭后仍可手动点击打断）。
+  - **语音里用电脑模式**：开启电脑模式后进入通话，说出的任务会以电脑模式执行；通话界面切换为“正在操作电脑…”并显示最新屏幕截图画中画与当前步骤，完成后用语音总结结果并继续聆听。
+  - **实时字幕**：区分「你」与「助手」，识别结果出现即时上屏，回复逐字流式显示；左下角可一键隐藏 / 显示字幕。
+  - **错误恢复**：麦克风、识别、网络或语音合成出错时会停在错误卡片，可直接「重试」或一键「打开声音设置」；`Esc` 或红色挂断按钮结束通话并返回聊天。
+- **响应更快**：流式分句朗读（第一句完整即开始合成，不等整段结束）、通话常开麦克风 + 复用音频上下文、0.28 秒预缓冲、通话专用口语化提示词（首句尽量不超过 25 字、不用 Markdown）。
+- **思考过程面板**：思考模型输出的思考内容实时流式展示，正文开始输出后自动收起，可随时手动展开/折叠。
+- **本地语音识别（SenseVoice）**：离线识别中文、英文、日语、韩语、粤语，自动添加标点与数字规整；可指定识别语言（默认自动识别）。
+- **本地语音合成（Breeze TTS 2）**：
+  - **12 个预设音色**（6 女声 + 6 男声，设置页可按「全部 / 女声 / 男声」筛选并显示风格标签）——
+    - 女声：**晚晚**（成熟御姐·磁性陪伴）、**小满**（元气甜妹·活泼甜美）、**南栀**（治愈电台·安静陪伴）、**晴川**（知性主播·干练清晰）、**晓晴**（温柔自然·日常治愈）、**知夏**（清亮知性·从容，默认）；
+    - 男声：**北辰**（深夜磁性·沉稳）、**阿野**（阳光少年·活力）、**书言**（儒雅学者·温和知性）、**老周**（豪爽大叔·爽朗厚实）、**沉舟**（沉稳低沉·可靠）、**临风**（清朗温和·阳光）。
+    - 每个音色由一段中文自然语言音色描述驱动，设置页支持一键试听；试听会按当前选中的「声音风格」合成。
+  - **7 种声音风格**：自然（不额外修饰）、温柔、活泼、沉稳、治愈、深夜电台、元气——可叠加在任意预设音色或自定义音色描述之上，立即试听、保存生效；通话顶栏显示「音色名 · 风格名」。
+  - **自定义音色描述**：在「设置 → 语音 → 自定义音色描述」中用自己的话描述想要的声音（音色、年龄、语气、语速、情绪等，最多 600 字），例如“一位成熟知性的女性，声音低沉有磁性，语速从容，语气温柔而笃定。”；可点「试听自定义音色」立即试听（同样叠加当前风格），保存后覆盖上方所选预设音色，留空即恢复预设。
+  - **流式分句朗读**：DeepSeek 回复生成第一个完整句子（或满 26 字在逗号处切分）就立即发起首个合成请求，后续文本合并（单请求最多 320 字）在上一个请求完成后顺序发送；服务端按句切分并条件化保持音色一致，WebSocket 逐块返回音频；前端预缓冲约 0.28 秒后开始播放，边生成边朗读。
+  - **朗读语速（播放倍速）**：0.6×–1.8×，作为播放倍速生效，不重新合成；设置页提供 0.85× 舒缓 / 1.0× 自然 / 1.15× 轻快 / 1.3× 快速 / 1.5× 极速 快捷预设。
+  - **随时语音打断（免点击）**：设置页独立开关，默认开启；关闭后仍支持点击光球 /「打断」按钮手动打断。
+- **免手操作**：自动朗读回复、识别后自动发送、说完自动结束录音（均可单独关闭）；录音时可用取消 / 完成按钮手动控制。
+- **会话与界面**：黑白极简 + 浅色 / 深色主题、自绘无边框窗口、可折叠侧边栏、历史会话按「今天 / 昨天 / 更早」分组、删除支持撤销、流式停止与重新生成、错误提示卡片与重试、JSON/代码块 Markdown 渲染。
+- **本地优先**：对话历史与主题保存在本机浏览器存储中；API Key 与语音设置保存在数据目录的 `config.json` 中，不会上传到任何第三方服务。
+
+## 3. 数据与隐私
+
+| 内容 | 位置 |
+| --- | --- |
+| 对话历史、界面主题 | 本机应用数据（Electron 用户数据目录下的本地存储） |
+| API Key、模型与语音配置 | `%APPDATA%\VoiceChat\data\config.json`（仅存于本机） |
+| 后端运行日志 | `%APPDATA%\VoiceChat\logs\backend.log`（可在设置 → 通用 → 查看运行日志） |
+| 本地模型 | 安装目录 `resources\models\`（SenseVoice 约 229 MB + Breeze TTS 2 权重约 3.4 GB） |
+| Breeze 推理运行时 | 安装目录 `resources\breeze\`（`breeze-server.exe`、`libbreeze.dll` 等，约 115 MB） |
+
+- 因 sherpa-onnx 与 Breeze 运行时无法直接加载中文路径，安装目录含中文时，首次启动会在 `%LOCALAPPDATA%\VoiceChat\engine\` 下为模型与运行时建立目录联接（junction，不额外占用磁盘空间）；若目录联接创建失败会退回复制到本机目录。
+- 录制与播放过程中产生的临时音色文件位于 `%LOCALAPPDATA%\VoiceChat\engine\breeze-voices`。
+- 语音识别：只在本机把麦克风音频交给 SenseVoice 转文字。
+- 语音合成：只在本机由 Breeze TTS 2 合成音频（后端通过 `127.0.0.1` 随机端口的本地子进程推理）并播放，不经过网络。
+- DeepSeek 请求：只发送最近的对话文本（不含音频），发送到你设置的 DeepSeek Base URL（默认官方接口）。
+- 电脑模式：任务执行期间会把当前显示器截图（JPEG 压缩，默认最长边 1600 像素）连同任务文本和工具结果发送到你配置的 DeepSeek Base URL；截图只保留在当前任务内存中用于多轮观察与界面预览，不会写入对话历史、配置或本地文件。**开启电脑模式前请先关闭或遮挡屏幕上的密码、验证码、聊天记录、网银等敏感内容**；任务结束后建议关闭电脑模式。
+
+## 4. 常见问题
+
+- **SmartScreen / 杀毒软件提示**：安装包和可执行文件未做代码签名，属于正常提示；确认来源后选择“仍要运行”即可。若企业策略禁止运行未签名程序，需要自行签名后再分发。
+- **首次启动左下角“引擎加载中”持续约 1 分钟**：这是 Breeze TTS 2 首次在本机编译 Vulkan 着色器并预热模型，属正常现象；完成后会缓存，之后启动约 6–10 秒。若长时间未就绪，请打开「设置 → 通用 → 查看运行日志」或查看 `%APPDATA%\VoiceChat\logs\backend.log`。
+- **没有独立显卡 / 显卡不支持 Vulkan**：运行时默认使用 Vulkan 推理（推荐支持 Vulkan 的显卡，Q8 量化模型约占用 4 GB 显存/内存）；Vulkan 不可用时会自动回退 CPU 推理，也可在启动前设置环境变量 `VOICECHAT_BREEZE_CPU=1` 强制使用 CPU。CPU 合成速度明显慢于显卡，建议优先使用 Vulkan。
+- **提示“语音合成引擎正忙”**：同一时间只处理一条合成请求，等当前朗读结束或点「停止朗读」后再试。
+- **自定义音色没有效果**：保存后请重新点「朗读」或发送新消息；自定义描述会覆盖上方所选的预设音色，清空描述并保存即可恢复预设音色。若选择了「自然」以外的声音风格，风格会叠加在自定义描述之上。
+- **首次使用新自定义音色要等几秒**：第一次试听或朗读一段全新的自定义描述时，应用会先生成并保存一个固定音色锚点（约 3–7 秒），之后再用同一描述会直接复用，出声很快且音色一致；预设音色已内置锚点，不存在这个等待。
+- **设置音色后声音还是忽变？** 2.0.1 起每个基础音色固定使用保存的 Breeze 音色锚点，试听、文字朗读、流式分句与语音通话共用同一音色；不同声音风格只是叠加语气指导，不会再重新“设计”说话人。若你手动改过运行目录或想让本地缓存重新生成，可删除 `%LOCALAPPDATA%\VoiceChat\engine\breeze-voices` 后重启应用。
+- **通话时助手自己打断了 / 一说话就被打断**：免点击打断通过麦克风采集到的语音能量判断你是否开口，外放扬声器音量过大时可能触发回声自打断。建议佩戴耳机，或在「设置 → 语音 → 随时语音打断（免点击）」关闭该开关（关闭后仍可点击光球或「打断」按钮手动打断）。
+- **设置页试听的音色和通话里的不一样**：试听会使用当前选中的「声音风格」；请确认已点「保存」让设置生效，通话顶栏会显示当前的「音色名 · 风格名」。
+- **电脑模式提示“已切换到 DeepSeek V4.1 Flash”**：`DeepSeek V4 Pro · 思考` 不支持图片输入与工具调用，开启电脑模式时会自动切到支持看图的 `DeepSeek V4.1 Flash`；切回 `Pro` 时电脑模式会自动关闭并提示。
+- **电脑模式点击没生效 / 输错窗口**：确认没有最小化或被其他窗口遮挡；模型会根据每步操作后的最新截图重新判断，应用启动后也会自动把新窗口切到前台。如遇高 DPI 或缩放异常，可先让模型点击明显的大按钮或改用快捷键。任务卡住时按 `Esc`、点红色「停止」或按全局快捷键 `Ctrl+Alt+Esc` 立即中止。
+- **电脑模式安全吗**：所有鼠标键盘操作只在本机执行，但模型会依据屏幕截图决策。开启前请清理敏感窗口；删除、发送、付款等敏感操作模型应先向你确认，仍建议全程留意屏幕，不要离开。可在任务完成后立即关闭电脑模式。
+- **提示 Key 无效 / 余额不足 / 限流**：请到 DeepSeek 控制台检查 API Key 与账户余额；在「设置 → 模型与 API」点「测试连接」可验证当前配置。
+- **麦克风提示“被占用” / 无法启动麦克风**：旧版本会把所有 `NotReadableError` 都显示为“正被其他程序占用”，实际上它代表 Windows 拒绝了这次打开请求，常见原因有三类：
+  1. **确实被其他程序占用**：微信 / QQ 语音、腾讯会议、钉钉、OBS、录屏或直播软件、其他语音助手等正持有麦克风。请先退出这些程序（尤其是最小化到托盘的）再点重试。
+  2. **默认输入设备不是你要用的麦克风，或设备被独占**：打开「Windows 设置 → 系统 → 声音」，把“输入 → 选择用于说话或录制的设备”改为你的真实麦克风（例如头戴式麦克风 / USB 麦克风；若默认是 `CABLE Output (VB-Audio Virtual Cable)`、Steam Streaming Microphone 等虚拟设备，请切到实体麦克风），再点该设备进入属性，把音频增强设为关闭，并在“高级”中取消勾选“允许应用程序独占控制该设备”。设置页底部一般也能找到「更多声音设置 → 录制」。
+  3. **系统音频服务或驱动临时异常**：重启应用；仍不行可在「服务」中重启 `Windows Audio`（或管理员 PowerShell 执行 `Restart-Service Audiosrv -Force`），或更新声卡 / 耳机驱动。
+  - 应用会自动按「完整降噪回声消除 → 仅回声消除与降噪 → 最简默认采集」三档约束重试；仍失败时提示会给出具体原因说明并附带「打开声音设置」按钮，通话界面错误卡片也可直接重试。
+  - 如果被其他程序抢占了麦克风，`VoiceChat` 无法强行接管；请先关闭占用程序，或在声音设备属性里取消独占控制。
+- **普通语音输入前请等待引擎状态变为“就绪”**；通话入口需要语音识别（SenseVoice）与语音合成（Breeze TTS 2）都已就绪。
+- **中文安装目录**：支持中文路径安装；模型与运行时会自动做 ASCII 兼容目录联接。若目录联接因权限受限失败，后端会退回复制到本机目录（会多占约 3.7 GB）。
+- **卸载**：通过 Windows「设置 → 应用 → 已安装的应用 → 语聊 VoiceChat」卸载，或运行安装目录里的 `unins000.exe`。卸载默认保留 `%APPDATA%\VoiceChat` 下的对话与配置数据，如彻底清理可手动删除该目录（以及 `%LOCALAPPDATA%\VoiceChat` 缓存）。
+
+## 5. 许可说明
+
+- **Breeze TTS 2 模型权重**及其自托管生成音频采用 **BreezeBlue Research and Non-Commercial License（仅限研究与非商业用途）**，商业使用需另行向 BreezeBlue 取得授权。
+- Breeze TTS 2 的本地推理运行时来自社区项目 `HoppouAI/Breeze-TTS-2.cpp` v0.1.7（Apache-2.0），许可文件与第三方声明随安装包内 `resources\breeze\` 附带。
+- 对话服务与 DeepSeek API 的使用遵循 DeepSeek 的相关条款；SenseVoice 模型遵循其原始许可。
+
+## 6. 开发与重新打包
+
+### 目录结构
+
+```
+.
+├─ backend/                 Python 本地服务（FastAPI + WebSocket + sherpa-onnx + Breeze TTS 2）
+│  ├─ server.py             入口：/health、/api/*、/ws 协议、电脑模式 agent loop
+│  ├─ engine.py             SenseVoice 识别 + Breeze TTS 2 子进程管理与流式合成
+│  ├─ llm.py                DeepSeek 多模态/工具/流式客户端与错误映射
+│  ├─ computer.py           Windows 截屏、鼠标键盘注入、窗口/应用控制与 10 个电脑工具定义
+│  ├─ config.py / text_utils.py
+│  ├─ breeze/               Breeze TTS 2 Windows 运行时（breeze-server.exe、libbreeze.dll、preset-voices/ 12 个预烘焙音色锚点）
+│  ├─ models/               本地模型（SenseVoice + breeze-tts-2-q8_0.gguf，开发用，不直接入包）
+│  └─ tests/                pytest 单元/接口测试（含电脑模式、音色锚点固定检查与 WS 端到端）
+├─ src/                     React 19 + TypeScript 渲染层
+│  ├─ App.tsx               全局状态、WS 流式对话、自动朗读、会话管理、语音通话状态机、电脑模式与打断控制
+│  ├─ components/           Sidebar / Composer / MessageItem / SettingsModal / VoiceCallOverlay / VoiceOrb / ComputerModeDialog / ComputerDock 等
+│  ├─ hooks/                useRecorder（16k 录音+VAD+约束回退）、useCallAudio（常开麦克风+VAD+语音打断）、useSpeech（流式分句 TTS+预缓冲+倍速+完成回调）
+│  └─ lib/                  BackendClient、音频编码、本地存储、格式化
+├─ electron/                主进程 main.cjs（含 Ctrl+Alt+Esc 全局停止）与 preload.cjs
+├─ scripts/                 make_icon.py / build-backend.mjs / prepare-models.mjs / fetch-breeze.mjs / build-installer.mjs + build-installer.iss / PyInstaller spec
+├─ packaging/               PyInstaller 产出的后端、Breeze 运行时与裁剪后的模型（构建中间产物，约 3.8 GB，不入 Git）
+├─ build/                   图标与构建日志（图标入库，安装器与日志忽略）
+├─ release/                 VoiceChat-Setup-2.0.1.exe 安装包（不纳入 Git，见 Releases）
+├─ tests/                   e2e.mjs（开发版全量 E2E）、e2e_installed.mjs（安装版冒烟）
+├─ tools/                   mock_deepseek.py、test_packaged_backend.py、build_preset_voices.py、integration_real.py
+├─ docs/                    官网静态站点（GitHub Pages 从 main 分支 /docs 发布）
+├─ screenshots/             E2E 截图与日志（日志已忽略）
+├─ .gitignore               排除依赖、模型、打包产物、安装包与本地密钥
+└─ LICENSE                  MIT（第三方模型 / 运行时许可见文件末尾说明）
+```
+
+### 官网
+
+官网源码位于 `docs/`，是零依赖的纯静态页面（HTML + CSS + JS），样式与脚本都在 `docs/assets/`。
+
+- 在线地址：<https://yypdks1.github.io/yuliao-voicechat/>
+- 发布方式：GitHub Pages，源为 `main` 分支的 `/docs` 目录（已放置 `.nojekyll`，无需 Jekyll 构建）
+- 本地预览：`python -m http.server 5180 -d docs`，然后打开 <http://127.0.0.1:5180/>
+- 页面中的下载按钮指向本仓库的 GitHub Releases；截图来自 `screenshots/`，已复制到 `docs/assets/screenshots/`
+
+### 本地开发
+
+环境要求：Windows x64、Node.js ≥ 20、Python 3.12（项目使用 `.venv`）。
+
+```powershell
+# 1) Python 依赖（如尚未创建虚拟环境）
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt
+
+# 2) 前端依赖
+npm install
+
+# 3) 准备本地模型与 Breeze TTS 2 运行时
+#    SenseVoice: https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+#    解压到 backend\models\sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17\
+#    Breeze TTS 2 运行时 + 权重（约 3.5 GB，自动下载并校验 SHA-256）：
+npm run fetch:breeze
+
+#    如需在修改预设音色描述后重新预烘焙 12 个固定音色锚点（生成到 backend\breeze\preset-voices\）：
+.\.venv\Scripts\python.exe tools\build_preset_voices.py
+
+# 4) 一键启动（Vite 开发服务器 + Electron；Electron 会拉起 .venv 里的 Python 后端）
+npm run dev
+```
+
+- `npm run fetch:breeze` 从 GitHub Releases 下载 `breeze-tts-2-v0.1.7-windows-x64-vulkan.zip`（解压到 `build\breeze-runtime` 并复制 `breeze-server.exe`、`libbreeze.dll`、`LICENSE`、`THIRD_PARTY_NOTICES.txt` 到 `backend\breeze`），并从 ModelScope 下载 `breeze-tts-2-q8_0.gguf` 到 `backend\models\breeze-tts-2-q8_0.gguf`（SHA-256 `a02bcc4b69b0601032727f8040c4942149b1b73aa0f69022fe5aaa6a8f0ef879`）；加 `--force` 可强制重新下载。
+- 开发时可设置 `$env:VOICECHAT_BREEZE_CPU = '1'` 强制 CPU 推理，或用 `$env:VOICECHAT_BREEZE_DIR` 指定其他运行时目录。
+
+### 测试
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest backend\tests -q   # 后端 46 项测试（含音色锚点固定/复用/回退测试）
+node tests\e2e.mjs                                      # 开发版完整 E2E（17 步，含 mock DeepSeek、沉浸式语音通话、免点击打断与电脑模式）
+.\.venv\Scripts\python.exe tools\test_packaged_backend.py   # 冻结后端 + 裁剪模型 + 电脑模式冒烟
+$env:VOICECHAT_INSTALLED_EXE = 'C:\path\to\VoiceChat.exe'
+node tests\e2e_installed.mjs                            # 安装版冒烟（6 步，需先安装；需在启动前重启 Windows Audio 服务避免音频时钟冻结）
+```
+
+### 重新构建安装包
+
+```powershell
+# 生成图标（首次或修改图标后）
+.\.venv\Scripts\python.exe scripts\make_icon.py
+
+# 渲染层 → PyInstaller 后端 → 整理模型与 Breeze 运行时 → 解包目录 → Inno Setup 安装包
+npm run dist
+```
+
+- `npm run build` 依次执行：`vite build` 产出 `dist-renderer/`；PyInstaller 通过 `scripts/voicechat-backend.spec` 产出 `packaging/backend/voicechat-backend.exe`（含 `_internal/`，并打包 Pillow 用于屏幕截图）；`scripts/prepare-models.mjs` 重建 `packaging/models/`（SenseVoice 运行必需文件约 229 MB + `breeze-tts-2-q8_0.gguf` 约 3.4 GB）与 `packaging/breeze/`（运行时约 115 MB + `preset-voices/` 12 个预烘焙音色锚点），共约 3.8 GB；若 `preset-voices/` 不足 12 个锚点会直接报错提醒重新运行 `tools/build_preset_voices.py`。
+- `npx electron-builder --win dir --x64` 将渲染层、Electron 主进程、冻结后端、Breeze 运行时、音色锚点与模型放进解包目录 `release/win-unpacked/`（约 4.2 GB）。`package.json` 的 `build.electronDist` 指向本机 `node_modules/electron/dist`，打包时直接复用已安装的 Electron 45.8.2，无需重新联网下载。
+- `npm run build:installer`（`scripts/build-installer.mjs`）调用 **Inno Setup 7 x64** 的 `ISCC.exe` 按 `scripts/build-installer.iss` 编译出单文件安装包 `release/VoiceChat-Setup-2.0.1.exe`（中文向导，支持自选安装目录、桌面快捷方式、运行后启动、标准卸载项）。由于 Breeze TTS 2 权重使应用达到约 4.2 GB，超过 NSIS 的 2 GB 限制，1.1.0 起改用 Inno Setup 7（单文件安装包支持接近 4 GB），压缩过程约 10 分钟。
+- 首次构建前需准备 Inno Setup 7 编译器（脚本会依次查找环境变量 `INNO_SETUP_ISCC`、`build\innosetup\ISCC.exe` 与系统安装目录）：
+
+```powershell
+Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile build\innosetup-7.1.1-x64.exe
+Start-Process -FilePath (Resolve-Path build\innosetup-7.1.1-x64.exe) -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS','/DIR=C:\Users\Administrator\Desktop\语音聊天\build\innosetup'
+```
+
+- 若需签名，可在 Inno Setup 脚本中配置 `SignTool`；当前产物为未签名版本。
+
+## 7. 技术栈与模型来源
+
+- 桌面壳：Electron 45（无边框窗口、上下文隔离、sandbox、单实例锁、随机端口 + 随机 token 的本地后端通信、全局快捷键 `Ctrl+Alt+Esc`）
+- 界面：React 19、TypeScript、Vite 8、react-markdown + remark-gfm、lucide-react
+- 后端：FastAPI、uvicorn、httpx、websockets、sherpa-onnx 1.12、Pillow 13（截屏）
+- 安装包：Inno Setup 7 x64（单文件安装程序，LZMA2 压缩，中文向导）
+- 电脑操作：Win32 API（`SendInput`、`SetCursorPos`、`mouse_event`、`keybd_event`、`SetForegroundWindow`、`EnumDisplayMonitors`、`DwmGetWindowAttribute`）+ `PIL.ImageGrab`
+- 语音识别：`sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17`（[SenseVoice 文档](https://k2-fsa.github.io/sherpa/onnx/sense-voice/)）
+- 语音合成：**Breeze TTS 2**（[BreezeBlue/breeze-tts](https://github.com/breezeblue-ai/breeze-tts) 官方模型，3B 双语自然语言音色设计）；本地推理采用 [HoppouAI/Breeze-TTS-2.cpp](https://github.com/HoppouAI/Breeze-TTS-2.cpp) v0.1.7 Windows x64 Vulkan 构建（支持 CPU 回退），权重为 `breeze-tts-2-q8_0.gguf`（来源：[tardigrade4ai/Breeze-TTS-2.cpp](https://modelscope.cn/models/tardigrade4ai/Breeze-TTS-2.cpp/files)）；固定音色使用该运行时的 `/v1/voices` 保存音色（`voice_id` 复用参考语音，`instruction` 仅作为表演风格指导）
+- 对话接口：DeepSeek Chat Completions 兼容接口（[官方文档](https://api-docs.deepseek.com/zh-cn)、[创建对话补全](https://api-docs.deepseek.com/api/create-chat-completion)）；默认模型 `deepseek-flash`（支持图片理解与工具调用）、`deepseek-v4-pro`（思考，不支持图片），模型 IDs 与参数可在设置中自定义，以官方文档为准。
+
+## 8. 已验证范围
+
+- 后端 pytest **46 项全部通过**：配置与旧模型迁移、模型预设的视觉标记、DeepSeek 多模态/工具/流式 `tool_calls` 聚合与错误映射、`vision`/`tools` 不支持自动切换、电脑模式 WS 端到端 agent loop（启动应用 → 输入文字 → 总结，截图数 3、步骤 running/done、历史裁剪与工具消息、思考内容）、模型不支持图片时自动切 `deepseek-flash`、达到最大步数强制总结、通话模式系统提示词附加、电脑模式不可用提示、任务取消释放按键、工具参数解析与结果格式化、语音/配置/服务器接口、**音色固定逻辑**（基础描述与风格提示拆分、`voice_id` 锚点命名稳定、锚点只生成一次且跨分句/跨回复复用、自然风格纯克隆不带指导、已有/内置锚点跳过设计、锚点保存失败回退、12 个预设锚点齐全）。
+- 真实输入冒烟：在受控窗口中验证中文 `type_text`、回车、连续输入；真实启动计算器并切换窗口成功。
+- 真实 Breeze 锚点验证：预烘焙 12 个预设锚点后，普通朗读走 `gen direction` 并复用同一 `voice_id`（首句 3.06 秒、下一句 2.05 秒，约 1.2–1.4× 实时）；全新自定义描述首次自动 `gen design` 生成锚点（含生成共 6.63 秒）后转 `gen clone`，第二次同一描述直接复用（1.45 秒）；全程仅自定义首次出现 `design`。
+- 开发版 **17 步 E2E 全部通过**：启动与引擎就绪（含全局快捷键注册校验）、流式文本对话与自动朗读、关闭自动朗读、思考模型与思考面板、手动朗读与中途停止、语音输入（VAD 自动停录 → 本地识别 → 自动发送 → 回复）、停止生成与重新生成、错误卡片与重试、**沉浸式语音通话**（全屏光球、麦克风三档回退、聆听 → 识别 → 流式字幕 → 强制自动朗读、字幕开关、朗读结束后自动续听、暂停 / 继续、第二轮手动打断、`Esc` 挂断）、**免点击语音打断**（不点击任何按钮，检测到开口后出现“已打断，请继续说…”、阶段回到聆听并自动提交下一轮）、**电脑模式**（确认弹窗、`Esc` 取消、确认开启、横幅与提示、发送任务 → 右下角实时浮层与 JPEG 截图 → 3 轮请求图片数 `[1,2,2]`/工具数 `[0,1,2]` → 2 步全部完成、最终回复与「电脑模式」标签、真实启动计算器、关闭电脑模式横幅消失）、设置弹窗（测试连接、12 张音色卡与女声 / 男声筛选、7 种声音风格、选中「晚晚」+「温柔」试听并保存）、深色主题、会话删除与撤销、侧栏折叠、首次启动 Key 引导、清除 Key 后再引导。
+- 冻结后端 + 裁剪模型：重新打包后在中文路径下通过 `/health`（版本 `2.0.1`）、`/api/asr`、`/api/tts`（含自定义音色描述）、WebSocket 文本 `chat`、流式 `synthesize` 与**电脑模式**端到端（初始截图 + 2 轮工具调用 + 3 张 1600×900 JPEG 截图 + 步骤完成 + 最终总结，真实打开计算器并清理测试进程）验证；断言日志显示加载 ≥12 个内置音色锚点、自定义描述生成 `Voice anchor ready`，且所有正式合成都走 `gen clone`/`gen direction` 而非 `gen design`。
+- 安装版（**6 步**）：从 2.0.1 安装包静默安装到中文路径目录，启动打包后端与内置模型、Breeze 运行时、12 个音色锚点，完成「文本对话 + 自动本地朗读（Breeze TTS 2）」「语音输入 → 识别 → 回复」「沉浸式语音通话接听 → 朗读 → 挂断」「**电脑模式**：确认弹窗 → 实时截图浮层 → 3 轮请求 → 2 步完成 → 真实启动计算器 → 步骤面板」验证，确认版本号为 `2.0.1`、全局停止快捷键 `Ctrl+Alt+Esc` 已注册、运行日志显示加载了内置保存音色且所有实际朗读都走 `gen clone`（没有重新设计音色）、启动与资源完整；卸载测试副本并恢复本机原有安装登记（2.0.0）。
+- 说明：上线验证使用本地 Mock DeepSeek 服务模拟流式输出与工具调用；真实 DeepSeek 对话与电脑操作需要你安装后在设置里填入自己的 API Key。

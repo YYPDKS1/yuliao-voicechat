@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="zh-CN" class="no-js" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>语聊 VoiceChat — 本地离线的 Windows AI 语音伙伴</title>
+  <meta name="description" content="语聊 VoiceChat 是一款 Windows 桌面 AI 语音聊天应用：DeepSeek 流式对话，SenseVoice 语音识别与 Breeze TTS 2 语音合成全部在本机离线完成。支持沉浸式语音通话、随时打断与电脑模式。">
+  <meta name="author" content="VoiceChat">
+  <meta name="theme-color" content="#fafafa">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:site_name" content="语聊 VoiceChat">
+  <meta property="og:title" content="语聊 VoiceChat — 像打电话一样和 AI 聊天">
+  <meta property="og:description" content="Windows 桌面 AI 语音伙伴。DeepSeek 流式对话，语音识别与合成全部在本机离线完成。">
+  <meta property="og:url" content="https://yypdks1.github.io/yuliao-voicechat/">
+  <meta property="og:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/chat-light.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="语聊 VoiceChat — 像打电话一样和 AI 聊天">
+  <meta name="twitter:description" content="Windows 桌面 AI 语音伙伴。DeepSeek 流式对话，语音识别与合成全部在本机离线完成。">
+  <meta name="twitter:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/chat-light.png">
+  <link rel="canonical" href="https://yypdks1.github.io/yuliao-voicechat/">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/styles.css">
+  <script>
+    (function () {
+      try {
+        var theme = localStorage.getItem('vc-theme');
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.classList.remove('no-js');
+      } catch (error) { /* 忽略存储不可用 */ }
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="语聊 VoiceChat 首页">
+        <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+        <span class="brand-text"><strong>语聊</strong><span>VoiceChat</span></span>
+      </a>
+
+      <nav class="main-nav" aria-label="主导航">
+        <a href="#features">功能</a>
+        <a href="#call">语音通话</a>
+        <a href="#computer">电脑模式</a>
+        <a href="#voices">音色</a>
+        <a href="#download">下载</a>
+      </nav>
+
+      <div class="header-actions">
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="切换到深色模式">
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <a class="btn btn-small btn-primary header-github" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.39.97.1-.75.4-1.27.73-1.56-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.07 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.5 3.17-1.18 3.17-1.18.63 1.6.23 2.77.11 3.07.75.81 1.2 1.84 1.2 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.05.78 2.12v3.14c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <button class="icon-btn nav-toggle" id="navToggle" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="mobileMenu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <nav class="mobile-menu" id="mobileMenu" aria-label="移动端导航" hidden>
+      <div class="container">
+        <a href="#features">功能</a>
+        <a href="#call">语音通话</a>
+        <a href="#computer">电脑模式</a>
+        <a href="#voices">音色</a>
+        <a href="#download">下载</a>
+        <a href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码 ↗</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="container">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span>v2.0.1 已发布 · 声音更稳，响应更快</p>
+          <h1>像打电话一样，<br><span class="grad-text">和 AI 聊天。</span></h1>
+          <p class="lead">语聊 VoiceChat 把 DeepSeek 的流式对话、SenseVoice 的语音识别和 Breeze TTS 2 的语音合成装进你的电脑。语音全部在本机离线完成——装好即用，开口即聊。</p>
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-large" href="https://github.com/YYPDKS1/yuliao-voicechat/releases/latest" target="_blank" rel="noopener">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              下载 Windows 版
+            </a>
+            <a class="btn btn-ghost btn-large" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.39.97.1-.75.4-1.27.73-1.56-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.07 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.5 3.17-1.18 3.17-1.18.63 1.6.23 2.77.11 3.07.75.81 1.2 1.84 1.2 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.05.78 2.12v3.14c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+              查看源码
+            </a>
+          </div>
+          <p class="hero-meta">Windows 10 / 11 x64 · 开源免费 · 支持中文安装路径</p>
+        </div>
+
+        <div class="hero-visual">
+          <div class="hero-glow" aria-hidden="true"></div>
+          <figure class="shot hero-shot">
+            <img src="assets/screenshots/chat-light.png" width="1180" height="820" alt="语聊 VoiceChat 浅色主界面：左侧为会话列表，中间为 DeepSeek 流式对话，底部输入框可切换语音通话与电脑模式。" loading="eager" fetchpriority="high" decoding="async">
+          </figure>
+          <div class="float-chip chip-1" aria-hidden="true"><span class="chip-dot"></span>本地语音引擎就绪</div>
+          <div class="float-chip chip-2" aria-hidden="true"><span class="chip-dot"></span>12 种音色 · 7 种风格</div>
+          <div class="float-chip chip-3" aria-hidden="true"><span class="chip-dot"></span>随时开口打断</div>
+        </div>
+
+        <dl class="stat-band">
+          <div class="stat"><dt>12 种</dt><dd>预设音色，女声 / 男声自由筛选</dd></div>
+          <div class="stat"><dt>7 种</dt><dd>声音风格，一键试听与切换</dd></div>
+          <div class="stat"><dt>100%</dt><dd>语音识别与合成在本机离线完成</dd></div>
+          <div class="stat"><dt>10 个</dt><dd>电脑工具，看屏幕也能动手操作</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="eyebrow">核心能力</p>
+          <h2>不只是聊天框，<br>而是一位随叫随到的语音伙伴。</h2>
+          <p class="section-lead">从实时字幕到全屏通话，从 12 种音色到替你操作电脑的任务模式，该有的都在一台 Windows 电脑里。</p>
+        </header>
+
+        <div class="feature-grid">
+          <article class="feature reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92Z"/></svg>
+            </div>
+            <h3>全屏沉浸式语音通话</h3>
+            <p>动态光球跟随真实麦克风音量起伏，回复边生成边显示字幕并分句朗读。挂断后，整段通话记录仍保存在当前会话里。</p>
+          </article>
+
+          <article class="feature reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
+            </div>
+            <h3>开口即打断</h3>
+            <p>思考或朗读时直接说话就能打断，并接着说下一句；也可以点光球、按「打断」或 Esc，暂停与继续随时切换。</p>
+          </article>
+
+          <article class="feature reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+            </div>
+            <h3>本地语音，隐私优先</h3>
+            <p>SenseVoice 识别中文、英文、日语、韩语与粤语；Breeze TTS 2 在本机推理，录音与语音数据不会上传。</p>
+          </article>
+
+          <article class="feature reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            </div>
+            <h3>声音，由你定义</h3>
+            <p>12 种预设音色覆盖温柔、御姐、治愈电台等风格，支持一键试听；还能用一段自然语言描述你想要的音色，本地生成并记住它。</p>
+          </article>
+
+          <article class="feature reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            </div>
+            <h3>电脑模式</h3>
+            <p>让 DeepSeek 看见你的屏幕，并通过鼠标、键盘、打开应用等工具替你完成任务。每一步都有截图回传，过程实时可见、随时可停。</p>
+          </article>
+
+          <article class="feature reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/></svg>
+            </div>
+            <h3>极简黑白，双主题</h3>
+            <p>无边框窗口中，注意力全部留给对话与声音。浅色与深色主题一键切换，界面风格和语聊 Logo 保持统一。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-dark" id="call">
+      <div class="container">
+        <div class="split">
+          <div class="split-copy reveal">
+            <p class="eyebrow">沉浸式语音通话</p>
+            <h2>像打电话一样，<br>连续聊下去。</h2>
+            <p class="section-lead">进入通话后，光球会跟随你的声音起伏。你只管说，剩下的交给语聊：识别、思考、回答、朗读，再自动重新聆听。</p>
+            <ul class="check-list">
+              <li><span class="check" aria-hidden="true">✓</span>停顿约 0.7 秒自动发送，回复流式显示为字幕并分句朗读</li>
+              <li><span class="check" aria-hidden="true">✓</span>免点击打断：开口就说，或点光球 /「打断」按钮</li>
+              <li><span class="check" aria-hidden="true">✓</span>朗读结束自动续听，可随时暂停 / 继续，Esc 挂断</li>
+              <li><span class="check" aria-hidden="true">✓</span>通话记录完整保存在当前会话中</li>
+              <li><span class="check" aria-hidden="true">✓</span>语音全程在本机识别与合成</li>
+            </ul>
+            <div class="split-actions">
+              <a class="btn btn-primary" href="https://github.com/YYPDKS1/yuliao-voicechat#readme" target="_blank" rel="noopener">查看使用说明</a>
+              <a class="btn btn-ghost" href="#download">立即下载</a>
+            </div>
+          </div>
+
+          <div class="split-visual reveal">
+            <div class="tabs" data-tabs>
+              <div class="tablist" role="tablist" aria-label="语音通话状态">
+                <button class="tab" id="call-tab-1" type="button" role="tab" aria-selected="true" aria-controls="call-panel-1" data-target="call-panel-1">正在聆听</button>
+                <button class="tab" id="call-tab-2" type="button" role="tab" aria-selected="false" aria-controls="call-panel-2" data-target="call-panel-2" tabindex="-1">正在说话</button>
+                <button class="tab" id="call-tab-3" type="button" role="tab" aria-selected="false" aria-controls="call-panel-3" data-target="call-panel-3" tabindex="-1">随时打断</button>
+              </div>
+              <div class="tab-panels">
+                <figure class="shot tab-panel" id="call-panel-1" role="tabpanel" aria-labelledby="call-tab-1" tabindex="0">
+                  <img src="assets/screenshots/call-listening.png" width="1180" height="820" alt="全屏语音通话界面：黑色背景中的白色光球，顶部显示模型与音色，下方为实时字幕，底部有隐藏字幕、挂断和暂停按钮。" loading="lazy" decoding="async">
+                  <figcaption>正在聆听：说完停顿约 0.7 秒自动发送</figcaption>
+                </figure>
+                <figure class="shot tab-panel" id="call-panel-2" role="tabpanel" aria-labelledby="call-tab-2" tabindex="0" hidden>
+                  <img src="assets/screenshots/call-speaking.png" width="1180" height="820" alt="语音通话中助手正在说话，字幕实时显示用户与助手的对话内容，底部按钮切换为打断。" loading="lazy" decoding="async">
+                  <figcaption>正在说话：回复边生成边显示为字幕并分句朗读</figcaption>
+                </figure>
+                <figure class="shot tab-panel" id="call-panel-3" role="tabpanel" aria-labelledby="call-tab-3" tabindex="0" hidden>
+                  <img src="assets/screenshots/call-bargein.png" width="1180" height="820" alt="语音通话中直接开口打断后，界面提示已打断请继续说，并自动回到聆听状态。" loading="lazy" decoding="async">
+                  <figcaption>随时打断：直接开口，或点光球与「打断」按钮</figcaption>
+                </figure>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="computer">
+      <div class="container">
+        <div class="split split-reverse">
+          <div class="split-copy reveal">
+            <p class="eyebrow">电脑模式</p>
+            <h2>让 AI 看见屏幕，<br>也替你动手。</h2>
+            <p class="section-lead">开启电脑模式后，语聊会截取当前屏幕交给 DeepSeek 判断；每执行一步操作就重新截图，直到完成任务并用自然语言总结结果。</p>
+            <ul class="check-list">
+              <li><span class="check" aria-hidden="true">✓</span>10 个电脑工具：截图、点击、拖动、滚动、输入文字、快捷键、窗口、启动应用、等待等</li>
+              <li><span class="check" aria-hidden="true">✓</span>支持多显示器与高 DPI 缩放，坐标自动换算</li>
+              <li><span class="check" aria-hidden="true">✓</span>右下角浮层实时显示最新截图、当前步骤与停止按钮</li>
+              <li><span class="check" aria-hidden="true">✓</span>全局快捷键 Ctrl + Alt + Esc 随时紧急停止并释放按键</li>
+              <li><span class="check" aria-hidden="true">✓</span>开启前确认、敏感操作先征求同意，任务全程可见</li>
+            </ul>
+            <p class="notice">截图会发送给你配置的 DeepSeek 接口用于识别界面。开启前请先关闭屏幕上的密码、验证码等敏感内容。</p>
+          </div>
+
+          <div class="split-visual reveal">
+            <div class="tabs" data-tabs>
+              <div class="tablist" role="tablist" aria-label="电脑模式过程">
+                <button class="tab" id="pc-tab-1" type="button" role="tab" aria-selected="true" aria-controls="pc-panel-1" data-target="pc-panel-1">开启前确认</button>
+                <button class="tab" id="pc-tab-2" type="button" role="tab" aria-selected="false" aria-controls="pc-panel-2" data-target="pc-panel-2" tabindex="-1">正在操作电脑</button>
+                <button class="tab" id="pc-tab-3" type="button" role="tab" aria-selected="false" aria-controls="pc-panel-3" data-target="pc-panel-3" tabindex="-1">任务完成</button>
+              </div>
+              <div class="tab-panels">
+                <figure class="shot tab-panel" id="pc-panel-1" role="tabpanel" aria-labelledby="pc-tab-1" tabindex="0">
+                  <img src="assets/screenshots/computer-dialog.png" width="1180" height="820" alt="开启电脑模式前的确认弹窗，说明会看屏幕、操作电脑并支持随时停止。" loading="lazy" decoding="async">
+                  <figcaption>开启前确认：会看屏幕、会操作鼠标键盘、可随时停止</figcaption>
+                </figure>
+                <figure class="shot tab-panel" id="pc-panel-2" role="tabpanel" aria-labelledby="pc-tab-2" tabindex="0" hidden>
+                  <img src="assets/screenshots/computer-running.png" width="1180" height="820" alt="电脑模式运行中，右下角浮层显示 DeepSeek 正在操作电脑、最新屏幕截图与停止按钮。" loading="lazy" decoding="async">
+                  <figcaption>正在操作电脑：实时截图缩略图、当前步骤与停止按钮</figcaption>
+                </figure>
+                <figure class="shot tab-panel" id="pc-panel-3" role="tabpanel" aria-labelledby="pc-tab-3" tabindex="0" hidden>
+                  <img src="assets/screenshots/computer-done.png" width="1180" height="820" alt="电脑模式任务完成，回复中展示电脑操作步骤面板，并总结已打开计算器并输入文字。" loading="lazy" decoding="async">
+                  <figcaption>任务完成：每一步操作与耗时清晰可查，结果用自然语言总结</figcaption>
+                </figure>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-soft" id="voices">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="eyebrow">声音</p>
+          <h2>12 种音色，7 种风格，<br>还有只属于你的声音。</h2>
+          <p class="section-lead">每个音色都有一个固定的声纹锚点：试听、朗读、流式分句与语音通话共用同一个声音，不再忽变。用自然语言描述你想要的音色，语聊会在本地生成并记住它。</p>
+        </header>
+
+        <div class="split voice-split">
+          <div class="split-copy reveal">
+            <div class="pill-block">
+              <h3 class="mini-title">12 种预设音色</h3>
+              <ul class="voice-list" role="list">
+                <li class="voice"><strong>晚晚</strong><span>成熟御姐</span></li>
+                <li class="voice"><strong>小满</strong><span>元气甜妹</span></li>
+                <li class="voice"><strong>南栀</strong><span>治愈电台</span></li>
+                <li class="voice"><strong>晴川</strong><span>知性主播</span></li>
+                <li class="voice"><strong>晓晴</strong><span>温柔自然</span></li>
+                <li class="voice"><strong>知夏</strong><span>清亮知性</span></li>
+                <li class="voice"><strong>北辰</strong><span>深夜磁性</span></li>
+                <li class="voice"><strong>阿野</strong><span>阳光少年</span></li>
+                <li class="voice"><strong>书言</strong><span>儒雅学者</span></li>
+                <li class="voice"><strong>老周</strong><span>豪爽大叔</span></li>
+                <li class="voice"><strong>沉舟</strong><span>沉稳低沉</span></li>
+                <li class="voice"><strong>临风</strong><span>清朗温和</span></li>
+              </ul>
+            </div>
+            <div class="pill-block">
+              <h3 class="mini-title">7 种声音风格</h3>
+              <ul class="style-pills" role="list">
+                <li>自然</li><li>温柔</li><li>活泼</li><li>沉稳</li><li>治愈</li><li>深夜电台</li><li>元气</li>
+              </ul>
+              <p class="pill-note">风格会叠加在任何预设音色或自定义音色之上，也可以直接用一段话描述声音：音色、年龄、语气、语速、情绪都可以写进去。</p>
+            </div>
+          </div>
+
+          <div class="split-visual reveal">
+            <div class="collage">
+              <figure class="shot">
+                <img src="assets/screenshots/settings-voice.png" width="1180" height="820" alt="设置中的语音页面：显示 SenseVoice 与 Breeze TTS 2 均为离线，可筛选女声与男声并试听 12 种预设音色。" loading="lazy" decoding="async">
+              </figure>
+              <figure class="shot collage-offset">
+                <img src="assets/screenshots/settings-voice-custom.png" width="1180" height="820" alt="设置中的语音页面下半部分：自定义音色描述输入框、朗读语速滑块以及自动朗读、语音打断等开关。" loading="lazy" decoding="async">
+              </figure>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="download">
+      <div class="container">
+        <div class="download-card reveal">
+          <div class="download-copy">
+            <p class="eyebrow eyebrow-light">开始使用</p>
+            <h2>把语聊装进你的 Windows。</h2>
+            <p>下载安装包，填入你自己的 DeepSeek API Key，剩下的交给本地语音引擎。第一次启动约需一分钟预热模型，之后每次 6–10 秒就绪。</p>
+            <div class="download-actions">
+              <a class="btn btn-light btn-large" href="https://github.com/YYPDKS1/yuliao-voicechat/releases/latest" target="_blank" rel="noopener">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                前往 GitHub Releases 下载
+              </a>
+              <a class="btn btn-outline-light btn-large" href="#quickstart">安装指南</a>
+            </div>
+            <p class="download-note">寻找其它版本或源码？<a href="https://github.com/YYPDKS1/yuliao-voicechat/releases" target="_blank" rel="noopener">查看全部 Releases ↗</a></p>
+          </div>
+
+          <div class="spec-card">
+            <h3>VoiceChat 2.0.1</h3>
+            <dl class="spec-list">
+              <div><dt>平台</dt><dd>Windows 10 / 11 x64</dd></div>
+              <div><dt>安装包</dt><dd>约 3.41 GiB<span>3,660,118,280 字节</span></dd></div>
+              <div><dt>安装后</dt><dd>约 4.1 GiB<span>建议预留 8 GB 磁盘空间</span></dd></div>
+              <div><dt>许可</dt><dd>代码 MIT<span>Breeze TTS 2 权重为非商用许可</span></dd></div>
+            </dl>
+            <div class="sha-row">
+              <div>
+                <span class="sha-label">安装包 SHA-256</span>
+                <code class="sha-value">C03E1084465331E1CEF64EA2A26B5B3A20D5AE3F48077A6B771432AA500A0629</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy="C03E1084465331E1CEF64EA2A26B5B3A20D5AE3F48077A6B771432AA500A0629" aria-label="复制安装包 SHA-256">复制</button>
+            </div>
+            <p class="spec-foot">安装包未做代码签名。首次运行若出现 SmartScreen 提示，选择「更多信息 → 仍要运行」即可。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tight" id="quickstart">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="eyebrow">三步上手</p>
+          <h2>装好即用。</h2>
+        </header>
+        <div class="steps">
+          <article class="step reveal">
+            <span class="step-num">01</span>
+            <h3>下载并安装</h3>
+            <p>从 Releases 获取安装包，双击运行并按向导选择安装目录。支持中文路径，可选桌面与开始菜单快捷方式。</p>
+          </article>
+          <article class="step reveal">
+            <span class="step-num">02</span>
+            <h3>填入 DeepSeek API Key</h3>
+            <p>首次启动会弹出「连接 DeepSeek」对话框，粘贴你自己的 <code class="inline-code">sk-...</code> Key；也可以点「稍后再说」，之后在设置中填写。</p>
+          </article>
+          <article class="step reveal">
+            <span class="step-num">03</span>
+            <h3>挑一个音色，开始聊</h3>
+            <p>等左下角显示「本地语音引擎就绪」后即可使用。打字、语音输入，或直接点「语音通话」像打电话一样开口。</p>
+          </article>
+        </div>
+        <p class="quickstart-foot reveal">需要 API Key？到 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com</a> 创建。对话与电脑模式会消耗你自己的 DeepSeek API 额度；语音识别与合成不联网。</p>
+      </div>
+    </section>
+
+    <section class="section section-soft" id="faq">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="eyebrow">常见问题</p>
+          <h2>关于语聊，你可能想知道。</h2>
+        </header>
+        <div class="faq reveal">
+          <details class="faq-item" open>
+            <summary>语聊收费吗？</summary>
+            <p>应用本身开源免费。对话与电脑模式需要联网并消耗你自己的 DeepSeek API 额度；语音识别与语音合成全部在本机完成，不产生额外费用。</p>
+          </details>
+          <details class="faq-item">
+            <summary>我的语音数据会被上传吗？</summary>
+            <p>不会。录音由本机的 SenseVoice 识别，回复由本机的 Breeze TTS 2 合成。只有对话文本会发送到你在设置里配置的 DeepSeek Base URL；电脑模式还会发送当前屏幕截图用于识别界面。</p>
+          </details>
+          <details class="faq-item">
+            <summary>为什么安装包有 3.4 GB？</summary>
+            <p>安装包内置了约 3.4 GB 的 Breeze TTS 2 模型、SenseVoice 识别模型，以及对应的 Vulkan 推理运行时与 12 个预烘焙音色锚点。这样装好后无需另外下载模型，语音功能也能完全离线运行。</p>
+          </details>
+          <details class="faq-item">
+            <summary>没有独立显卡可以吗？</summary>
+            <p>可以。默认使用 Vulkan 推理（支持 Vulkan 的核显与独显均可），不可用时自动回退到 CPU。也可以设置环境变量 <code class="inline-code">VOICECHAT_BREEZE_CPU=1</code> 强制使用 CPU，速度会比显卡慢一些。</p>
+          </details>
+          <details class="faq-item">
+            <summary>第一次启动为什么比较慢？</summary>
+            <p>Breeze TTS 2 首次需要在你的机器上编译 Vulkan 着色器并预热模型，大约需要 1 分钟；完成后会缓存，之后每次启动约 6–10 秒就绪。</p>
+          </details>
+          <details class="faq-item">
+            <summary>电脑模式安全吗？</summary>
+            <p>开启前会弹出确认说明，任务运行时右下角实时显示截图与当前步骤，任何时刻都可以点「停止」、按 Esc 或按全局快捷键 Ctrl + Alt + Esc 立即中止。系统提示词要求模型对删除、发送消息、付款、修改账号密码等操作先征求你的确认。仍建议运行任务时留意屏幕，并在开启前关闭密码、验证码等敏感界面。</p>
+          </details>
+          <details class="faq-item">
+            <summary>安装包提示「Windows 已保护你的电脑」怎么办？</summary>
+            <p>安装包未做代码签名，SmartScreen 提示属于正常现象。点「更多信息」，再点「仍要运行」即可继续安装。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="#top" aria-label="回到顶部">
+          <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+          <span class="brand-text"><strong>语聊</strong><span>VoiceChat</span></span>
+        </a>
+        <p>Windows 桌面 AI 语音伙伴。<br>会聊天，也能替你看屏幕、动手操作。</p>
+      </div>
+      <div class="footer-links">
+        <div>
+          <h3>项目</h3>
+          <a href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+          <a href="https://github.com/YYPDKS1/yuliao-voicechat/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/YYPDKS1/yuliao-voicechat/issues" target="_blank" rel="noopener">问题反馈</a>
+        </div>
+        <div>
+          <h3>文档</h3>
+          <a href="https://github.com/YYPDKS1/yuliao-voicechat#readme" target="_blank" rel="noopener">README / 安装指南</a>
+          <a href="https://github.com/YYPDKS1/yuliao-voicechat/blob/main/LICENSE" target="_blank" rel="noopener">许可证</a>
+          <a href="https://github.com/YYPDKS1/yuliao-voicechat/blob/main/README.md" target="_blank" rel="noopener">开发与打包说明</a>
+        </div>
+        <div>
+          <h3>相关</h3>
+          <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">获取 DeepSeek API Key</a>
+          <a href="https://api-docs.deepseek.com/zh-cn" target="_blank" rel="noopener">DeepSeek API 文档</a>
+          <a href="https://github.com/HoppouAI/Breeze-TTS-2.cpp" target="_blank" rel="noopener">Breeze TTS 2 运行时</a>
+        </div>
+      </div>
+    </div>
+    <div class="container footer-bottom">
+      <p>© <span id="year">2026</span> VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可。</p>
+      <p>本页由 GitHub Pages 托管。</p>
+    </div>
+  </footer>
+
+  <script src="assets/app.js" defer></script>
+</body>
+</html>

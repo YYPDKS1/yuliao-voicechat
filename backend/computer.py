@@ -1,0 +1,1242 @@
+"""Windows desktop perception and input control for DeepSeek computer mode.
+
+Everything here runs locally inside the bundled backend process.  Screenshots
+are captured with Pillow/GDI and input is injected through Win32 ``SendInput`` /
+``mouse_event`` / ``keybd_event`` so no extra native dependency is required.
+"""
+
+from __future__ import annotations
+
+import base64
+import ctypes
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+IS_WINDOWS = os.name == "nt"
+_DPI_READY = False
+
+# ---------------------------------------------------------------------------
+# Win32 constants / structures (only meaningful on Windows)
+# ---------------------------------------------------------------------------
+if IS_WINDOWS:
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+
+    ULONG_PTR = ctypes.c_size_t
+    INPUT_MOUSE = 0
+    INPUT_KEYBOARD = 1
+
+    KEYEVENTF_EXTENDEDKEY = 0x0001
+    KEYEVENTF_KEYUP = 0x0002
+    KEYEVENTF_UNICODE = 0x0004
+
+    MOUSEEVENTF_LEFTDOWN = 0x0002
+    MOUSEEVENTF_LEFTUP = 0x0004
+    MOUSEEVENTF_RIGHTDOWN = 0x0008
+    MOUSEEVENTF_RIGHTUP = 0x0010
+    MOUSEEVENTF_MIDDLEDOWN = 0x0020
+    MOUSEEVENTF_MIDDLEUP = 0x0040
+    MOUSEEVENTF_WHEEL = 0x0800
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [
+            ("dx", wintypes.LONG),
+            ("dy", wintypes.LONG),
+            ("mouseData", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class INPUT_UNION(ctypes.Union):
+        _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+    class INPUT(ctypes.Structure):
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", INPUT_UNION)]
+
+    user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+    user32.SendInput.restype = wintypes.UINT
+
+    class MONITORINFOEXW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+            ("szDevice", wintypes.WCHAR * 32),
+        ]
+
+    MonitorEnumProc = ctypes.WINFUNCTYPE(
+        ctypes.c_bool,
+        wintypes.HMONITOR,
+        wintypes.HDC,
+        ctypes.POINTER(wintypes.RECT),
+        wintypes.LPARAM,
+    )
+    EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+    def _ensure_dpi_aware() -> None:
+        global _DPI_READY
+        if _DPI_READY:
+            return
+        _DPI_READY = True
+        try:
+            # PER_MONITOR_AWARE_V2 keeps screen capture and SetCursorPos in the
+            # same physical-pixel coordinate space.
+            user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except Exception:
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            except Exception:
+                try:
+                    user32.SetProcessDPIAware()
+                except Exception:
+                    pass
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def _as_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(round(float(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+# ---------------------------------------------------------------------------
+# Key name mapping
+# ---------------------------------------------------------------------------
+_KEY_ALIASES: dict[str, int] = {
+    "enter": 0x0D,
+    "return": 0x0D,
+    "ok": 0x0D,
+    "esc": 0x1B,
+    "escape": 0x1B,
+    "tab": 0x09,
+    "space": 0x20,
+    "spacebar": 0x20,
+    "backspace": 0x08,
+    "back": 0x08,
+    "delete": 0x2E,
+    "del": 0x2E,
+    "insert": 0x2D,
+    "ins": 0x2D,
+    "home": 0x24,
+    "end": 0x23,
+    "pageup": 0x21,
+    "pgup": 0x21,
+    "pagedown": 0x22,
+    "pgdn": 0x22,
+    "up": 0x26,
+    "down": 0x28,
+    "left": 0x25,
+    "right": 0x27,
+    "arrowup": 0x26,
+    "arrowdown": 0x28,
+    "arrowleft": 0x25,
+    "arrowright": 0x27,
+    "win": 0x5B,
+    "windows": 0x5B,
+    "lwin": 0x5B,
+    "meta": 0x5B,
+    "cmd": 0x5B,
+    "ctrl": 0x11,
+    "control": 0x11,
+    "alt": 0x12,
+    "shift": 0x10,
+    "capslock": 0x14,
+    "printscreen": 0x2C,
+    "prtsc": 0x2C,
+    "menu": 0x5D,
+    "apps": 0x5D,
+    "numlock": 0x90,
+    "scrolllock": 0x91,
+    "pause": 0x13,
+    "minus": 0xBD,
+    "equal": 0xBB,
+    "plus": 0xBB,
+    "comma": 0xBC,
+    "period": 0xBE,
+    "slash": 0xBF,
+    "backslash": 0xDC,
+    "semicolon": 0xBA,
+    "quote": 0xDE,
+    "bracketleft": 0xDB,
+    "bracketright": 0xDD,
+    "grave": 0xC0,
+    "multiply": 0x6A,
+    "add": 0x6B,
+    "subtract": 0x6D,
+    "decimal": 0x6E,
+    "divide": 0x6F,
+    # A few common Chinese aliases so the model can stay natural.
+    "回车": 0x0D,
+    "确认": 0x0D,
+    "空格": 0x20,
+    "退格": 0x08,
+    "删除": 0x2E,
+    "上": 0x26,
+    "下": 0x28,
+    "左": 0x25,
+    "右": 0x27,
+    "回车键": 0x0D,
+    "退出键": 0x1B,
+    "制表键": 0x09,
+}
+
+_EXTENDED_KEYS = {
+    0x21,
+    0x22,
+    0x23,
+    0x24,
+    0x25,
+    0x26,
+    0x27,
+    0x28,
+    0x2D,
+    0x2E,
+    0x2C,
+    0x5B,
+    0x5C,
+    0x5D,
+    0x90,
+}
+
+
+def _resolve_vk(name: str) -> int:
+    key = name.strip().lower()
+    if not key:
+        raise ValueError("按键名称不能为空")
+    if key in _KEY_ALIASES:
+        return _KEY_ALIASES[key]
+    if len(key) == 1:
+        ch = key.upper()
+        if "A" <= ch <= "Z" or "0" <= ch <= "9":
+            return ord(ch)
+        if ch == "-":
+            return 0xBD
+        if ch == "=":
+            return 0xBB
+        if ch == ",":
+            return 0xBC
+        if ch == ".":
+            return 0xBE
+        if ch == "/":
+            return 0xBF
+        if ch == ";":
+            return 0xBA
+        if ch == "'":
+            return 0xDE
+        if ch == "[":
+            return 0xDB
+        if ch == "]":
+            return 0xDD
+        if ch == "\\":
+            return 0xDC
+        if ch == "`":
+            return 0xC0
+    m = re.fullmatch(r"f([1-9]|1[0-9]|2[0-4])", key)
+    if m:
+        return 0x70 + int(m.group(1)) - 1
+    raise ValueError(f"不支持的按键：{name}")
+
+
+def _split_combo(combo: str) -> list[str]:
+    raw = combo.strip()
+    if not raw:
+        raise ValueError("组合键不能为空")
+    if raw == "+":
+        return ["plus"]
+    # Allow "ctrl++" to mean ctrl plus.
+    if raw.endswith("++"):
+        return [p.strip() for p in raw[:-2].split("+") if p.strip()] + ["plus"]
+    parts = [p.strip() for p in raw.split("+") if p.strip()]
+    if not parts:
+        raise ValueError("组合键不能为空")
+    if len(parts) > 5:
+        raise ValueError("组合键按键数量过多")
+    return parts
+
+
+def _key_display(combo: str) -> str:
+    pretty = {
+        "enter": "Enter",
+        "esc": "Esc",
+        "tab": "Tab",
+        "space": "Space",
+        "backspace": "Backspace",
+        "delete": "Delete",
+        "up": "↑",
+        "down": "↓",
+        "left": "←",
+        "right": "→",
+        "win": "Win",
+        "ctrl": "Ctrl",
+        "alt": "Alt",
+        "shift": "Shift",
+    }
+    parts = combo.strip().split("+")
+    return "+".join(pretty.get(p.strip().lower(), p.strip().upper() if len(p.strip()) == 1 else p.strip()) for p in parts)
+
+
+# ---------------------------------------------------------------------------
+# Windows controller
+# ---------------------------------------------------------------------------
+class WindowsComputer:
+    """Performs screen capture, mouse, keyboard and window actions on Windows."""
+
+    def __init__(self) -> None:
+        self._last_frame: dict[str, Any] | None = None
+        if IS_WINDOWS:
+            try:
+                _ensure_dpi_aware()
+            except Exception:
+                pass
+
+    # ---------------------------------------------------------------- availability
+    def availability(self) -> tuple[bool, str]:
+        if not IS_WINDOWS:
+            return False, "电脑模式目前仅支持 Windows 系统。"
+        try:
+            _ensure_dpi_aware()
+            monitors = self._monitors()
+        except Exception as exc:
+            return False, f"无法读取显示器信息：{exc}"
+        if not monitors:
+            return False, "未检测到可用的显示器。"
+        return True, ""
+
+    # ---------------------------------------------------------------- monitors
+    def _monitors(self) -> list[dict[str, Any]]:
+        if not IS_WINDOWS:
+            return []
+        found: list[dict[str, Any]] = []
+
+        def _cb(hmon, _hdc, _rect, _lparam):
+            info = MONITORINFOEXW()
+            info.cbSize = ctypes.sizeof(MONITORINFOEXW)
+            if not user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+                return True
+            rc = info.rcMonitor
+            found.append(
+                {
+                    "device": info.szDevice,
+                    "left": int(rc.left),
+                    "top": int(rc.top),
+                    "width": int(rc.right - rc.left),
+                    "height": int(rc.bottom - rc.top),
+                    "primary": bool(info.dwFlags & 1),
+                }
+            )
+            return True
+
+        proc = MonitorEnumProc(_cb)
+        user32.EnumDisplayMonitors(0, 0, proc, 0)
+        primary = [m for m in found if m["primary"]]
+        others = sorted([m for m in found if not m["primary"]], key=lambda m: (m["left"], m["top"]))
+        ordered = primary + others
+        for idx, mon in enumerate(ordered, start=1):
+            mon["index"] = idx
+        return ordered
+
+    def _frame_for_primary(self) -> dict[str, Any]:
+        if self._last_frame:
+            return self._last_frame
+        mons = self._monitors()
+        if not mons:
+            raise RuntimeError("未检测到显示器")
+        m = mons[0]
+        frame = {
+            "index": m["index"],
+            "left": m["left"],
+            "top": m["top"],
+            "phys_w": m["width"],
+            "phys_h": m["height"],
+            "shot_w": m["width"],
+            "shot_h": m["height"],
+        }
+        self._last_frame = frame
+        return frame
+
+    def _to_physical(self, x: Any, y: Any) -> tuple[int, int]:
+        frame = self._frame_for_primary()
+        fx = float(x)
+        fy = float(y)
+        sx = frame["phys_w"] / max(1, frame["shot_w"])
+        sy = frame["phys_h"] / max(1, frame["shot_h"])
+        px = frame["left"] + int(round(fx * sx))
+        py = frame["top"] + int(round(fy * sy))
+        px = int(_clamp(px, frame["left"], frame["left"] + frame["phys_w"] - 1))
+        py = int(_clamp(py, frame["top"], frame["top"] + frame["phys_h"] - 1))
+        return px, py
+
+    # ---------------------------------------------------------------- screenshot
+    def screenshot(self, display: Any = 1, max_width: int = 1600, quality: int = 78) -> dict[str, Any]:
+        if not IS_WINDOWS:
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        _ensure_dpi_aware()
+        try:
+            from PIL import Image, ImageGrab
+        except Exception as exc:  # pragma: no cover - bundled Pillow should always exist
+            return {"ok": False, "error": f"屏幕截图组件不可用：{exc}"}
+
+        mons = self._monitors()
+        if not mons:
+            return {"ok": False, "error": "未检测到显示器。"}
+        idx = _as_int(display, 1)
+        if idx < 1 or idx > len(mons):
+            return {
+                "ok": False,
+                "error": f"显示器编号 {idx} 超出范围，当前共有 {len(mons)} 台显示器（1 为主显示器）。",
+            }
+        mon = mons[idx - 1]
+        try:
+            img = ImageGrab.grab(
+                bbox=(mon["left"], mon["top"], mon["left"] + mon["width"], mon["top"] + mon["height"]),
+                all_screens=True,
+            )
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            phys_w, phys_h = img.size
+            scale = min(1.0, float(max_width) / max(1, phys_w))
+            if scale < 1.0:
+                shot_w = max(1, int(round(phys_w * scale)))
+                shot_h = max(1, int(round(phys_h * scale)))
+                img = img.resize((shot_w, shot_h), Image.Resampling.LANCZOS)
+            else:
+                shot_w, shot_h = phys_w, phys_h
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=int(_clamp(quality, 40, 95)), optimize=False)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        except Exception as exc:
+            return {"ok": False, "error": f"截取屏幕失败：{exc}"}
+
+        self._last_frame = {
+            "index": idx,
+            "left": mon["left"],
+            "top": mon["top"],
+            "phys_w": phys_w,
+            "phys_h": phys_h,
+            "shot_w": shot_w,
+            "shot_h": shot_h,
+        }
+        cursor: list[int] | None = None
+        try:
+            pt = wintypes.POINT()
+            if user32.GetCursorPos(ctypes.byref(pt)):
+                if mon["left"] <= pt.x < mon["left"] + mon["width"] and mon["top"] <= pt.y < mon["top"] + mon["height"]:
+                    sx = shot_w / max(1, phys_w)
+                    sy = shot_h / max(1, phys_h)
+                    cursor = [int(round((pt.x - mon["left"]) * sx)), int(round((pt.y - mon["top"]) * sy))]
+        except Exception:
+            cursor = None
+
+        return {
+            "ok": True,
+            "data_url": "data:image/jpeg;base64," + b64,
+            "width": shot_w,
+            "height": shot_h,
+            "display": idx,
+            "display_count": len(mons),
+            "display_width": phys_w,
+            "display_height": phys_h,
+            "monitors": [
+                {
+                    "index": m["index"],
+                    "width": m["width"],
+                    "height": m["height"],
+                    "primary": m["primary"],
+                }
+                for m in mons
+            ],
+            "cursor": cursor,
+            "captured_at": time.time(),
+        }
+
+    # ---------------------------------------------------------------- mouse
+    def _move_cursor(self, x: Any, y: Any) -> tuple[int, int]:
+        px, py = self._to_physical(x, y)
+        user32.SetCursorPos(int(px), int(py))
+        return px, py
+
+    def mouse_click(self, x: Any, y: Any, button: str = "left", clicks: Any = 1) -> dict[str, Any]:
+        if not IS_WINDOWS:
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        button = str(button or "left").lower()
+        flags = {
+            "left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+            "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+            "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+        }.get(button)
+        if not flags:
+            return {"ok": False, "error": "button 只能是 left、right 或 middle。"}
+        count = int(_clamp(_as_int(clicks, 1), 1, 3))
+        try:
+            px, py = self._move_cursor(x, y)
+            time.sleep(0.05)
+            for i in range(count):
+                user32.mouse_event(flags[0], 0, 0, 0, 0)
+                time.sleep(0.025)
+                user32.mouse_event(flags[1], 0, 0, 0, 0)
+                if i + 1 < count:
+                    time.sleep(0.08)
+            time.sleep(0.08)
+        except Exception as exc:
+            return {"ok": False, "error": f"鼠标点击失败：{exc}"}
+        label = {"left": "左键", "right": "右键", "middle": "中键"}[button]
+        if count == 2:
+            label = "双击"
+        elif count == 3:
+            label = "三击"
+        return {"ok": True, "summary": f"{label} ({_as_int(x)},{_as_int(y)})", "message": f"已{label}坐标 ({_as_int(x)},{_as_int(y)})。", "cursor": [px, py]}
+
+    def mouse_drag(
+        self,
+        from_x: Any,
+        from_y: Any,
+        to_x: Any,
+        to_y: Any,
+        duration_ms: Any = 500,
+        button: str = "left",
+    ) -> dict[str, Any]:
+        if not IS_WINDOWS:
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        button = str(button or "left").lower()
+        flags = {
+            "left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+            "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+            "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+        }.get(button)
+        if not flags:
+            return {"ok": False, "error": "button 只能是 left、right 或 middle。"}
+        try:
+            p0 = self._to_physical(from_x, from_y)
+            p1 = self._to_physical(to_x, to_y)
+            user32.SetCursorPos(int(p0[0]), int(p0[1]))
+            time.sleep(0.06)
+            dur = int(_clamp(_as_int(duration_ms, 500), 100, 3000))
+            steps = max(8, min(30, dur // 25))
+            user32.mouse_event(flags[0], 0, 0, 0, 0)
+            try:
+                time.sleep(0.04)
+                for i in range(1, steps + 1):
+                    t = i / steps
+                    px = int(round(p0[0] + (p1[0] - p0[0]) * t))
+                    py = int(round(p0[1] + (p1[1] - p0[1]) * t))
+                    user32.SetCursorPos(px, py)
+                    time.sleep(max(0.008, dur / 1000.0 / steps))
+            finally:
+                user32.mouse_event(flags[1], 0, 0, 0, 0)
+            time.sleep(0.08)
+        except Exception as exc:
+            try:
+                user32.mouse_event(flags[1], 0, 0, 0, 0)
+            except Exception:
+                pass
+            return {"ok": False, "error": f"鼠标拖动失败：{exc}"}
+        return {
+            "ok": True,
+            "summary": f"拖动 ({_as_int(from_x)},{_as_int(from_y)}) → ({_as_int(to_x)},{_as_int(to_y)})",
+            "message": f"已从 ({_as_int(from_x)},{_as_int(from_y)}) 拖动到 ({_as_int(to_x)},{_as_int(to_y)})。",
+        }
+
+    def mouse_scroll(self, direction: str, amount: Any = 3, x: Any = None, y: Any = None) -> dict[str, Any]:
+        if not IS_WINDOWS:
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        direction = str(direction or "down").lower()
+        if direction not in ("up", "down"):
+            return {"ok": False, "error": "direction 只能是 up 或 down。"}
+        steps = int(_clamp(_as_int(amount, 3), 1, 20))
+        try:
+            if x is not None and y is not None:
+                self._move_cursor(x, y)
+                time.sleep(0.05)
+            delta = 120 if direction == "up" else -120
+            for _ in range(steps):
+                user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta, 0)
+                time.sleep(0.035)
+            time.sleep(0.08)
+        except Exception as exc:
+            return {"ok": False, "error": f"滚动失败：{exc}"}
+        label = "向上" if direction == "up" else "向下"
+        return {"ok": True, "summary": f"{label}滚动 {steps} 格", "message": f"已{label}滚动 {steps} 格。"}
+
+    # ---------------------------------------------------------------- keyboard
+    def _send_inputs(self, inputs: list[INPUT]) -> int:
+        if not inputs:
+            return 0
+        arr = (INPUT * len(inputs))(*inputs)
+        return int(user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT)))
+
+    def _key_event(self, vk: int, up: bool = False, extended: bool | None = None) -> None:
+        scan = int(user32.MapVirtualKeyW(int(vk), 0))
+        flags = KEYEVENTF_KEYUP if up else 0
+        is_ext = vk in _EXTENDED_KEYS if extended is None else extended
+        if is_ext:
+            flags |= KEYEVENTF_EXTENDEDKEY
+        user32.keybd_event(int(vk), scan, flags, 0)
+
+    def type_text(self, text: Any) -> dict[str, Any]:
+        if not IS_WINDOWS:
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        if not isinstance(text, str):
+            return {"ok": False, "error": "text 必须是字符串。"}
+        if not text:
+            return {"ok": True, "summary": "输入文字", "message": "没有需要输入的文本。"}
+        if len(text) > 4000:
+            return {"ok": False, "error": "单次输入文本过长（最多 4000 字），请分段输入。"}
+        try:
+            pending: list[int] = []
+
+            def flush_units() -> None:
+                nonlocal pending
+                if not pending:
+                    return
+                arr: list[INPUT] = []
+                for unit in pending:
+                    arr.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0, wScan=unit, dwFlags=KEYEVENTF_UNICODE, time=0, dwExtraInfo=0)))
+                    arr.append(
+                        INPUT(
+                            type=INPUT_KEYBOARD,
+                            ki=KEYBDINPUT(wVk=0, wScan=unit, dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time=0, dwExtraInfo=0),
+                        )
+                    )
+                pending = []
+                for start in range(0, len(arr), 400):
+                    chunk = arr[start : start + 400]
+                    sent = self._send_inputs(chunk)
+                    if sent != len(chunk):
+                        raise RuntimeError("SendInput 被系统拒绝")
+                    time.sleep(0.006)
+
+            buf: list[int] = []
+            for ch in text.replace("\r\n", "\n").replace("\r", "\n"):
+                if ch == "\n":
+                    if buf:
+                        pending.extend(buf)
+                        buf = []
+                        flush_units()
+                    self._key_event(0x0D)
+                    time.sleep(0.02)
+                    self._key_event(0x0D, up=True)
+                    time.sleep(0.03)
+                elif ch == "\t":
+                    if buf:
+                        pending.extend(buf)
+                        buf = []
+                        flush_units()
+                    self._key_event(0x09)
+                    time.sleep(0.02)
+                    self._key_event(0x09, up=True)
+                    time.sleep(0.03)
+                else:
+                    raw = ch.encode("utf-16-le", errors="ignore")
+                    for off in range(0, len(raw), 2):
+                        buf.append(raw[off] | (raw[off + 1] << 8))
+                    if len(buf) >= 120:
+                        pending.extend(buf)
+                        buf = []
+                        flush_units()
+            if buf:
+                pending.extend(buf)
+            flush_units()
+            time.sleep(0.06)
+        except Exception as exc:
+            return {"ok": False, "error": f"输入文字失败：{exc}"}
+        preview = text.replace("\n", " ").strip()
+        if len(preview) > 36:
+            preview = preview[:36] + "…"
+        return {"ok": True, "summary": f"输入文字“{preview}”", "message": f"已输入 {len(text)} 个字符。"}
+
+    def press_key(self, key: Any, times: Any = 1) -> dict[str, Any]:
+        if not IS_WINDOWS:
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        if not isinstance(key, str) or not key.strip():
+            return {"ok": False, "error": "key 必须是非空字符串，如 enter、ctrl+c、alt+tab。"}
+        count = int(_clamp(_as_int(times, 1), 1, 20))
+        try:
+            names = _split_combo(key)
+            vks = [_resolve_vk(n) for n in names]
+            for _ in range(count):
+                pressed: list[int] = []
+                try:
+                    for vk in vks:
+                        self._key_event(vk)
+                        pressed.append(vk)
+                        time.sleep(0.03)
+                    # Tap the final key (or the only modifier when pressed alone).
+                    for vk in reversed(pressed):
+                        self._key_event(vk, up=True)
+                        time.sleep(0.02)
+                except Exception:
+                    for vk in reversed(pressed):
+                        try:
+                            self._key_event(vk, up=True)
+                        except Exception:
+                            pass
+                    raise
+                if count > 1:
+                    time.sleep(0.08)
+            time.sleep(0.05)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            return {"ok": False, "error": f"按键失败：{exc}"}
+        disp = _key_display(key) if len(key) <= 40 else key[:40]
+        if count > 1:
+            disp += f" ×{count}"
+        return {"ok": True, "summary": f"按键 {disp}", "message": f"已按下 {disp}。"}
+
+    def release_all(self) -> None:
+        """Release mouse buttons and modifier keys after an interrupted run."""
+        if not IS_WINDOWS:
+            return
+        for flag in (MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP):
+            try:
+                user32.mouse_event(flag, 0, 0, 0, 0)
+            except Exception:
+                pass
+        for vk in (0x11, 0x12, 0x10, 0x5B, 0xA2, 0xA3, 0xA4, 0xA5, 0x5C):
+            try:
+                self._key_event(vk, up=True)
+            except Exception:
+                pass
+
+    # ---------------------------------------------------------------- windows / apps
+    def _iter_windows(self) -> list[dict[str, Any]]:
+        if not IS_WINDOWS:
+            return []
+        results: list[dict[str, Any]] = []
+        cloaked_val = ctypes.c_int(0)
+        try:
+            dwmapi = ctypes.windll.dwmapi
+        except Exception:
+            dwmapi = None
+
+        def _cb(hwnd, _lparam):
+            try:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value.strip()
+                if not title:
+                    return True
+                if dwmapi is not None:
+                    try:
+                        cloaked = ctypes.c_int(0)
+                        hr = dwmapi.DwmGetWindowAttribute(hwnd, ctypes.c_uint(14), ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+                        if hr == 0 and cloaked.value:
+                            return True
+                    except Exception:
+                        pass
+                pid = wintypes.DWORD(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                proc_name = ""
+                try:
+                    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+                    hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid.value))
+                    if hproc:
+                        try:
+                            size = wintypes.DWORD(1024)
+                            pbuf = ctypes.create_unicode_buffer(1024)
+                            if kernel32.QueryFullProcessImageNameW(hproc, 0, pbuf, ctypes.byref(size)):
+                                proc_name = Path(pbuf.value).name
+                        finally:
+                            kernel32.CloseHandle(hproc)
+                except Exception:
+                    pass
+                results.append(
+                    {
+                        "hwnd": int(hwnd),
+                        "title": title,
+                        "process": proc_name,
+                        "pid": int(pid.value),
+                        "minimized": bool(user32.IsIconic(hwnd)),
+                    }
+                )
+            except Exception:
+                pass
+            return True
+
+        try:
+            proc = EnumWindowsProc(_cb)
+            user32.EnumWindows(proc, 0)
+        except Exception:
+            pass
+        return results
+
+    def list_windows(self) -> dict[str, Any]:
+        if not IS_WINDOWS:
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        wins = self._iter_windows()[:30]
+        if not wins:
+            return {"ok": True, "summary": "查看打开的窗口", "message": "当前没有检测到可见的窗口。", "windows": []}
+        lines = []
+        for i, w in enumerate(wins, start=1):
+            flags = []
+            if w.get("process"):
+                flags.append(w["process"])
+            if w.get("minimized"):
+                flags.append("已最小化")
+            extra = f" ({'，'.join(flags)})" if flags else ""
+            lines.append(f"{i}. {w['title']}{extra}")
+        return {
+            "ok": True,
+            "summary": f"查看打开的窗口（{len(wins)} 个）",
+            "message": "当前打开的窗口：\n" + "\n".join(lines),
+            "windows": wins,
+        }
+
+    def focus_window(self, title: Any) -> dict[str, Any]:
+        if not IS_WINDOWS:
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        if not isinstance(title, str) or not title.strip():
+            return {"ok": False, "error": "title 必须是非空字符串。"}
+        needle = title.strip().casefold()
+        wins = self._iter_windows()
+        matches = [w for w in wins if needle in w["title"].casefold()]
+        if not matches:
+            sample = "、".join(w["title"] for w in wins[:5]) or "无"
+            return {"ok": False, "error": f"没有找到标题包含「{title.strip()}」的窗口。当前窗口：{sample}"}
+        # Prefer exact title matches, otherwise the first (top-most) partial match.
+        target = next((w for w in matches if w["title"].casefold() == needle), matches[0])
+        try:
+            self._focus_hwnd(int(target["hwnd"]))
+        except Exception as exc:
+            return {"ok": False, "error": f"切换窗口失败：{exc}"}
+        shown = target["title"][:48]
+        return {
+            "ok": True,
+            "summary": f"切换到窗口「{shown}」",
+            "message": f"已切换到窗口「{target['title']}」。",
+            "window": target,
+        }
+
+    def _focus_hwnd(self, hwnd: int) -> None:
+        """Restore, raise and focus a window (handles the Windows foreground lock)."""
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        else:
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+        user32.BringWindowToTop(hwnd)
+        ok = bool(user32.SetForegroundWindow(hwnd))
+        if not ok:
+            # Foreground lock workaround: a synthetic Alt tap often unlocks it.
+            self._key_event(0x12)
+            time.sleep(0.02)
+            self._key_event(0x12, up=True)
+            time.sleep(0.05)
+            ok = bool(user32.SetForegroundWindow(hwnd))
+        if not ok:
+            fg = user32.GetForegroundWindow()
+            fg_thread = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+            cur_thread = kernel32.GetCurrentThreadId()
+            attached = False
+            try:
+                if fg_thread and fg_thread != cur_thread:
+                    attached = bool(user32.AttachThreadInput(cur_thread, fg_thread, True))
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+                user32.SetFocus(hwnd)
+            finally:
+                if attached:
+                    user32.AttachThreadInput(cur_thread, fg_thread, False)
+        time.sleep(0.15)
+
+    def launch_app(self, name: Any) -> dict[str, Any]:
+        if not IS_WINDOWS:
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        if not isinstance(name, str) or not name.strip():
+            return {"ok": False, "error": "name 必须是非空字符串。"}
+        raw = name.strip()
+        if len(raw) > 400 or any(ch in raw for ch in ("\x00", "\r", "\n")):
+            return {"ok": False, "error": "应用名或地址格式无效。"}
+        aliases = {
+            "记事本": "notepad.exe",
+            "notepad": "notepad.exe",
+            "计算器": "calc.exe",
+            "calculator": "calc.exe",
+            "calc": "calc.exe",
+            "画图": "mspaint.exe",
+            "paint": "mspaint.exe",
+            "文件资源管理器": "explorer.exe",
+            "资源管理器": "explorer.exe",
+            "文件管理器": "explorer.exe",
+            "explorer": "explorer.exe",
+            "设置": "ms-settings:",
+            "系统设置": "ms-settings:",
+            "settings": "ms-settings:",
+            "任务管理器": "taskmgr.exe",
+            "taskmgr": "taskmgr.exe",
+            "task manager": "taskmgr.exe",
+            "控制面板": "control.exe",
+            "control panel": "control.exe",
+            "命令提示符": "cmd.exe",
+            "cmd": "cmd.exe",
+            "终端": "wt.exe",
+            "terminal": "wt.exe",
+            "浏览器": "msedge.exe",
+            "browser": "msedge.exe",
+            "edge": "msedge.exe",
+            "计算器应用": "calc.exe",
+        }
+        target = aliases.get(raw.casefold(), raw)
+        before_hwnds: set[int] = set()
+        try:
+            before_hwnds = {int(w["hwnd"]) for w in self._iter_windows()}
+        except Exception:
+            before_hwnds = set()
+        try:
+            if re.match(r"^(https?://|ms-settings:|mailto:)", target, re.I):
+                os.startfile(target)  # type: ignore[attr-defined]
+            elif Path(target).expanduser().exists():
+                os.startfile(str(Path(target).expanduser()))  # type: ignore[attr-defined]
+            else:
+                low = target.casefold()
+                direct = low.endswith(".exe") and Path(low).name in {
+                    "notepad.exe",
+                    "calc.exe",
+                    "mspaint.exe",
+                    "explorer.exe",
+                    "taskmgr.exe",
+                    "control.exe",
+                    "cmd.exe",
+                    "wt.exe",
+                    "powershell.exe",
+                    "pwsh.exe",
+                }
+                if direct and os.path.isabs(target):
+                    subprocess.Popen([target], close_fds=True)
+                elif direct:
+                    subprocess.Popen(
+                        [target],
+                        close_fds=True,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=0x00000008 | 0x00000200,  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+                    )
+                else:
+                    subprocess.Popen(
+                        ["cmd.exe", "/c", "start", "", target],
+                        close_fds=True,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=0x08000000,  # CREATE_NO_WINDOW
+                    )
+            time.sleep(0.35)
+        except Exception as exc:
+            return {"ok": False, "error": f"打开「{raw}」失败：{exc}"}
+
+        # Wait briefly for a new top-level window and bring it to the foreground
+        # so follow-up typing/shortcuts land in the app we just opened.
+        opened: dict[str, Any] | None = None
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            try:
+                fresh = [
+                    w
+                    for w in self._iter_windows()
+                    if int(w["hwnd"]) not in before_hwnds and not w.get("minimized")
+                ]
+            except Exception:
+                fresh = []
+            if fresh:
+                opened = fresh[0]
+                break
+            time.sleep(0.15)
+        if opened is not None:
+            try:
+                self._focus_hwnd(int(opened["hwnd"]))
+            except Exception:
+                pass
+            # Give the freshly launched UI a moment to finish initializing so
+            # follow-up typing lands in its input control.
+            time.sleep(0.35)
+        else:
+            time.sleep(0.4)
+        shown = raw if len(raw) <= 40 else raw[:40] + "…"
+        extra = ""
+        if opened is not None and opened.get("title"):
+            extra = f"当前窗口「{str(opened['title'])[:48]}」已切到前台。"
+        return {
+            "ok": True,
+            "summary": f"打开 {shown}",
+            "message": f"已打开「{shown}」。{extra}请查看最新截图确认窗口内容和状态。",
+        }
+
+    def wait(self, seconds: Any = 1.0) -> dict[str, Any]:
+        try:
+            sec = float(_clamp(float(seconds), 0.2, 5.0))
+        except (TypeError, ValueError):
+            sec = 1.0
+        time.sleep(sec)
+        label = f"{sec:g}"
+        return {"ok": True, "summary": f"等待 {label} 秒", "message": f"已等待 {label} 秒。"}
+
+    # ---------------------------------------------------------------- dispatch
+    def execute(self, name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+        args = args if isinstance(args, dict) else {}
+        try:
+            if name == "screenshot":
+                return self.screenshot(display=args.get("display", 1))
+            if name == "mouse_click":
+                return self.mouse_click(args.get("x"), args.get("y"), args.get("button", "left"), args.get("clicks", 1))
+            if name == "mouse_drag":
+                return self.mouse_drag(
+                    args.get("from_x"),
+                    args.get("from_y"),
+                    args.get("to_x"),
+                    args.get("to_y"),
+                    args.get("duration_ms", 500),
+                    args.get("button", "left"),
+                )
+            if name == "mouse_scroll":
+                return self.mouse_scroll(args.get("direction", "down"), args.get("amount", 3), args.get("x"), args.get("y"))
+            if name == "type_text":
+                return self.type_text(args.get("text", ""))
+            if name == "press_key":
+                return self.press_key(args.get("key", ""), args.get("times", 1))
+            if name == "list_windows":
+                return self.list_windows()
+            if name == "focus_window":
+                return self.focus_window(args.get("title", ""))
+            if name == "launch_app":
+                return self.launch_app(args.get("name", ""))
+            if name == "wait":
+                return self.wait(args.get("seconds", 1))
+        except Exception as exc:  # pragma: no cover - defensive
+            return {"ok": False, "error": f"执行 {name} 出现异常：{exc}"}
+        return {"ok": False, "error": f"未知的电脑操作工具：{name}"}
+
+
+# ---------------------------------------------------------------------------
+# Tool definitions + prompt
+# ---------------------------------------------------------------------------
+def _num(desc: str) -> dict[str, Any]:
+    return {"type": "integer", "description": desc}
+
+
+COMPUTER_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "screenshot",
+            "description": "重新截取某个显示器的当前画面。通常系统会在每步操作后自动提供最新截图，只有需要查看其他显示器时才调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "display": _num("显示器编号，从 1 开始，1 为主显示器；多显示器时可填 2、3……"),
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mouse_click",
+            "description": "在最新屏幕截图的 (x, y) 像素位置点击鼠标。坐标以截图画面的左上角为 (0,0)。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "x": _num("相对于最新截图左上角的 X 像素坐标"),
+                    "y": _num("相对于最新截图左上角的 Y 像素坐标"),
+                    "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "鼠标按键，默认 left"},
+                    "clicks": _num("点击次数：1 单击、2 双击、3 三击，默认 1"),
+                },
+                "required": ["x", "y"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mouse_drag",
+            "description": "按住鼠标从截图坐标 (from_x, from_y) 拖动到 (to_x, to_y)，可用于拖拽文件、选中文字、移动滑块等。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "from_x": _num("起点 X 坐标（截图坐标）"),
+                    "from_y": _num("起点 Y 坐标（截图坐标）"),
+                    "to_x": _num("终点 X 坐标（截图坐标）"),
+                    "to_y": _num("终点 Y 坐标（截图坐标）"),
+                    "duration_ms": _num("拖动持续时间（毫秒），默认 500"),
+                    "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "鼠标按键，默认 left"},
+                },
+                "required": ["from_x", "from_y", "to_x", "to_y"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mouse_scroll",
+            "description": "滚动鼠标滚轮。可传入 x、y 先把鼠标移动到目标区域再滚动。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "direction": {"type": "string", "enum": ["up", "down"], "description": "滚动方向：up 向上，down 向下"},
+                    "amount": _num("滚动格数 1-20，默认 3"),
+                    "x": _num("可选：滚动前将鼠标移动到的 X 坐标（截图坐标）"),
+                    "y": _num("可选：滚动前将鼠标移动到的 Y 坐标（截图坐标）"),
+                },
+                "required": ["direction"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "type_text",
+            "description": "在当前焦点位置输入文字（支持中文、英文、数字、符号和换行），会直接输入到当前光标所在处。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "要输入的文字，最多 4000 字；换行请用 \\n"},
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "press_key",
+            "description": "按下一个按键或组合键。支持：enter、esc、tab、space、backspace、delete、home、end、pageup、pagedown、up/down/left/right、f1-f12、win、ctrl+c、ctrl+v、ctrl+a、ctrl+z、ctrl+s、alt+tab、alt+f4、win+r、win+d、win+e、win+l 等。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "按键或组合键，例如 enter、ctrl+l、alt+tab、win"},
+                    "times": _num("连续按几次，默认 1，最多 20"),
+                },
+                "required": ["key"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_windows",
+            "description": "列出当前所有可见窗口的标题、进程名和是否最小化，用于确认某个应用是否已经打开。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "focus_window",
+            "description": "将标题包含指定文字的窗口切换到前台（必要时会从最小化恢复）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "窗口标题中的关键词（不区分大小写）"},
+                },
+                "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "launch_app",
+            "description": "打开应用、文件或网址。支持常见应用名（notepad、calc、mspaint、explorer、msedge、cmd、wt）、中文别名（记事本、计算器、画图、设置、任务管理器）、文件路径、网址（https://…）以及 ms-settings: 等协议地址。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "应用名、可执行文件名、文件路径或网址"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "wait",
+            "description": "等待一段时间让界面完成加载、动画或跳转，然后系统会自动返回最新截图。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "seconds": {"type": "number", "description": "等待秒数，0.2 到 5 秒，默认 1"},
+                },
+            },
+        },
+    },
+]
+
+COMPUTER_USE_ADDENDUM = (
+    "你当前处于「电脑模式」：用户已授权你查看其电脑屏幕，并通过工具操作鼠标、键盘和窗口来完成任务。\n"
+    "工作规范：\n"
+    "1. 每一步都先观察最新屏幕截图再行动，每轮只调用一个操作工具，并在操作后根据新截图确认结果；不要凭猜测点击。\n"
+    "2. 鼠标坐标一律是最新截图图片的像素坐标（左上角为 0,0），界面元素请点击其中心位置。\n"
+    "3. 优先使用可靠快捷方式（如启动应用、快捷键、地址栏、搜索框），减少逐像素点击；如果某个操作没有生效，先重新截图分析原因，不要重复同样的失败操作超过两次。\n"
+    "4. 简短说明你正在做什么；任务完成后用简洁自然的中文总结已经完成的操作和看到的结果，不要输出内部 JSON、工具名或坐标细节。\n"
+    "5. 安全边界：删除文件、覆盖文件、关闭有未保存内容的窗口、发送消息或邮件、付款下单、修改账号密码或系统设置等不可逆/影响他人的操作，必须先向用户说明并等待用户明确确认，不要擅自执行；绝不输入密码、验证码、银行卡等敏感信息。如果无法安全完成，直接说明原因。\n"
+    "6. 每轮只做一件明确的小步骤；用户在等待时可以随时中断你。"
+)
+
+
+def parse_tool_arguments(raw: Any) -> tuple[dict[str, Any] | None, str]:
+    """Parse streamed tool-call arguments defensively."""
+    if isinstance(raw, dict):
+        return raw, ""
+    if raw is None:
+        return {}, ""
+    text = str(raw).strip()
+    if not text:
+        return {}, ""
+    try:
+        obj = json.loads(text)
+    except Exception as exc:
+        return None, f"工具参数不是有效的 JSON：{exc}"
+    if not isinstance(obj, dict):
+        return None, "工具参数必须是 JSON 对象。"
+    return obj, ""
+
+
+def format_result_for_model(result: dict[str, Any]) -> str:
+    """Compact JSON/text fed back to the model as the tool message."""
+    if not result.get("ok"):
+        return json.dumps({"ok": False, "error": result.get("error") or "操作失败"}, ensure_ascii=False)
+    payload: dict[str, Any] = {"ok": True, "message": result.get("message") or result.get("summary") or "操作完成"}
+    for key in ("cursor", "windows", "window"):
+        if result.get(key) is not None:
+            payload[key] = result[key]
+    if "width" in result:
+        payload["screen"] = {
+            "width": result.get("width"),
+            "height": result.get("height"),
+            "display": result.get("display"),
+            "display_count": result.get("display_count"),
+            "display_width": result.get("display_width"),
+            "display_height": result.get("display_height"),
+        }
+        if result.get("cursor") is not None:
+            payload["cursor"] = result.get("cursor")
+    return json.dumps(payload, ensure_ascii=False)
