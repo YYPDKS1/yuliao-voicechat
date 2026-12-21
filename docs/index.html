@@ -334,6 +334,7 @@
               </a>
               <a class="btn btn-outline-light btn-large" href="#quickstart">安装指南</a>
             </div>
+            <p class="download-note">安装包约 3.41 GiB，超过 GitHub 单个附件 2 GB 上限，Releases 中以 <code>.001</code> / <code>.002</code> 两个分卷提供。把分卷与 <a href="https://github.com/YYPDKS1/yuliao-voicechat/blob/main/scripts/Join-VoiceChat-Installer.ps1" target="_blank" rel="noopener">Join-VoiceChat-Installer.ps1 ↗</a> 放在同一目录运行，即可自动合并并校验 SHA-256。</p>
             <p class="download-note">寻找其它版本或源码？<a href="https://github.com/YYPDKS1/yuliao-voicechat/releases" target="_blank" rel="noopener">查看全部 Releases ↗</a></p>
           </div>
 
@@ -367,8 +368,8 @@
         <div class="steps">
           <article class="step reveal">
             <span class="step-num">01</span>
-            <h3>下载并安装</h3>
-            <p>从 Releases 获取安装包，双击运行并按向导选择安装目录。支持中文路径，可选桌面与开始菜单快捷方式。</p>
+            <h3>下载并合并安装包</h3>
+            <p>从 Releases 下载两个分卷和合并脚本，放在同一目录运行 <code class="inline-code">Join-VoiceChat-Installer.ps1</code>，合并并通过 SHA-256 校验后双击安装。支持中文路径，可选桌面与开始菜单快捷方式。</p>
           </article>
           <article class="step reveal">
             <span class="step-num">02</span>
@@ -403,6 +404,10 @@
           <details class="faq-item">
             <summary>为什么安装包有 3.4 GB？</summary>
             <p>安装包内置了约 3.4 GB 的 Breeze TTS 2 模型、SenseVoice 识别模型，以及对应的 Vulkan 推理运行时与 12 个预烘焙音色锚点。这样装好后无需另外下载模型，语音功能也能完全离线运行。</p>
+          </details>
+          <details class="faq-item">
+            <summary>为什么 Releases 里的安装包分成两个分卷？</summary>
+            <p>GitHub Release 的单个附件上限是 2 GB，而 VoiceChat 2.0.1 的安装包约 3.41 GiB，因此发布为 <code class="inline-code">VoiceChat-Setup-2.0.1.exe.001</code> 与 <code class="inline-code">.002</code> 两个分卷。把两个分卷与 <code class="inline-code">Join-VoiceChat-Installer.ps1</code> 放在同一文件夹，执行 <code class="inline-code">powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1</code>，脚本会合并出完整安装包并校验 SHA-256。</p>
           </details>
           <details class="faq-item">
             <summary>没有独立显卡可以吗？</summary>

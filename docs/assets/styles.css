@@ -875,6 +875,11 @@ main[id] { scroll-margin-top: 80px; }
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.download-note code {
+  font-family: var(--font-mono);
+  font-size: .92em;
+  color: rgba(255, 255, 255, .85);
+}
 
 .spec-card {
   position: relative;

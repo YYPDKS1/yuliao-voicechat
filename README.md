@@ -36,7 +36,13 @@
 
 ## 1. 安装与首次使用
 
-1. 双击 `release/VoiceChat-Setup-2.0.1.exe`，按向导选择安装目录（支持中文路径；可勾选创建桌面快捷方式）。安装完成后会生成桌面 / 开始菜单快捷方式「语聊」，可勾选立即运行。
+1. 从 [Releases](https://github.com/YYPDKS1/yuliao-voicechat/releases/latest) 下载 `VoiceChat-Setup-2.0.1.exe.001`、`VoiceChat-Setup-2.0.1.exe.002` 与 `Join-VoiceChat-Installer.ps1`，放在同一目录后运行：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1
+   ```
+
+   脚本会合并分卷并校验 SHA-256，生成 `VoiceChat-Setup-2.0.1.exe`。也可以直接使用本机构建好的 `release/VoiceChat-Setup-2.0.1.exe`。双击安装包，按向导选择安装目录（支持中文路径；可勾选创建桌面快捷方式）。安装完成后会生成桌面 / 开始菜单快捷方式「语聊」，可勾选立即运行。
    - 预留约 8 GB 磁盘空间（安装目录约 4.1 GB + 安装包临时文件）。
 2. 首次启动会自动弹出「连接 DeepSeek」对话框：粘贴你自己的 DeepSeek API Key（`sk-...`）并点「保存并开始」。
    - 还没有 Key：点对话框里的「获取 DeepSeek API Key」或访问 <https://platform.deepseek.com/api_keys> 创建。
@@ -174,6 +180,22 @@
 - 发布方式：GitHub Pages，源为 `main` 分支的 `/docs` 目录（已放置 `.nojekyll`，无需 Jekyll 构建）
 - 本地预览：`python -m http.server 5180 -d docs`，然后打开 <http://127.0.0.1:5180/>
 - 页面中的下载按钮指向本仓库的 GitHub Releases；截图来自 `screenshots/`，已复制到 `docs/assets/screenshots/`
+
+### 安装包分卷
+
+安装包约 3.41 GiB，超过 GitHub Release 单个附件 2 GB 的限制，因此 Releases 中提供两个分卷：
+
+- `VoiceChat-Setup-2.0.1.exe.001`
+- `VoiceChat-Setup-2.0.1.exe.002`
+- `Join-VoiceChat-Installer.ps1`（仓库内路径为 `scripts/Join-VoiceChat-Installer.ps1`）
+
+把三者放在同一目录后运行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1
+```
+
+脚本按顺序合并分卷，校验文件大小与 SHA-256（`C03E1084…500A0629`），成功后会生成可直接安装的 `VoiceChat-Setup-2.0.1.exe`。已存在同名文件时加 `-Force` 覆盖。
 
 ### 本地开发
 
