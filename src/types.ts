@@ -135,6 +135,20 @@ export interface ComputerStep {
   elapsedMs?: number;
 }
 
+export interface MouseChannelState {
+  id: string;
+  index: number;
+  role: 'main' | 'sub';
+  label: string;
+  color: string;
+  x: number;
+  y: number;
+  busy?: boolean;
+  pressed?: string[];
+  lastAction?: string;
+  updatedAt?: number;
+}
+
 export interface ComputerPreview {
   requestId: string;
   msgId: string;
@@ -145,6 +159,12 @@ export interface ComputerPreview {
   lastTitle: string;
   stepCount: number;
   running: boolean;
+  display?: number;
+  displayLeft?: number;
+  displayTop?: number;
+  displayWidth?: number;
+  displayHeight?: number;
+  mice?: MouseChannelState[];
 }
 
 export interface ChatMessage {

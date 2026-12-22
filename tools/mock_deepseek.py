@@ -22,6 +22,8 @@ DEFAULT_REPLY = "好的，这是一次完整的语音链路测试。目前识别
 
 COMPUTER_FINAL = "已经帮你打开计算器，并输入了测试文字。电脑模式测试完成。"
 
+MULTI_MOUSE_FINAL = "多鼠标并发完成：主鼠标与 4 个子鼠标已同时移动到目标位置。"
+
 STATE: dict[str, Any] = {"requests": []}
 
 
@@ -71,6 +73,10 @@ async def chat_completions(request: Request):
         if isinstance(m, dict) and m.get("role") == "user":
             last_user = _text_of(m.get("content"))
             break
+    all_user_text = "\n".join(
+        _text_of(m.get("content")) for m in messages if isinstance(m, dict) and m.get("role") == "user"
+    )
+    multi_mouse_task = "多鼠标并发测试" in all_user_text
 
     STATE["requests"].append(
         {
@@ -79,6 +85,11 @@ async def chat_completions(request: Request):
             "thinking": thinking,
             "has_tools": has_tools,
             "tool_count": tool_count,
+            "tool_names": [
+                t.get("function", {}).get("name")
+                for t in tools
+                if isinstance(t, dict) and isinstance(t.get("function"), dict)
+            ],
             "image_count": _image_count(messages),
             "computer_prompt": "电脑模式" in system_text,
             "voice_call_prompt": "实时语音通话" in system_text,
@@ -116,7 +127,7 @@ async def chat_completions(request: Request):
     computer_mode = has_tools or tool_count > 0
     reply = DEFAULT_REPLY
     if computer_mode:
-        reply = COMPUTER_FINAL
+        reply = MULTI_MOUSE_FINAL if multi_mouse_task else COMPUTER_FINAL
     elif "简短" in last_user:
         reply = "好的，这是简短回复。"
     reasoning = "用户正在测试语音链路，我需要给出一个清晰、口语化而且适合朗读的回答。"
@@ -167,7 +178,24 @@ async def chat_completions(request: Request):
             async for item in finish_stream():
                 yield item
 
-        if computer_mode:
+        if computer_mode and multi_mouse_task:
+            if has_tools and tool_count == 0:
+                actions = [
+                    {"mouse": "sub-1", "action": "move", "x": 220, "y": 260, "duration_ms": 900},
+                    {"mouse": "sub-2", "action": "move", "x": 820, "y": 300, "duration_ms": 900},
+                    {"mouse": "sub-3", "action": "move", "x": 1350, "y": 620, "duration_ms": 900},
+                    {"mouse": "sub-4", "action": "move", "x": 980, "y": 780, "duration_ms": 900},
+                ]
+                async for item in send_tool_call("call_multi_1", "multi_mouse", {"actions": actions}):
+                    yield item
+                return
+            if has_tools and tool_count == 1:
+                await asyncio.sleep(0.15)
+                async for item in send_tool_call("call_multi_2", "mouse_channels", {"action": "list"}):
+                    yield item
+                return
+            # tool_count >= 2, or force_final without tools: deliver the summary.
+        elif computer_mode:
             if has_tools and tool_count == 0:
                 async for item in send_tool_call("call_mock_1", "launch_app", {"name": "calc"}):
                     yield item

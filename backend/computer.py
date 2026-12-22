@@ -15,12 +15,103 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 IS_WINDOWS = os.name == "nt"
 _DPI_READY = False
+
+# Multi-mouse: exactly one primary mouse plus up to 39 virtual sub-mice.
+MAX_MOUSE_CHANNELS = 40
+MAX_SUB_MICE = MAX_MOUSE_CHANNELS - 1
+MAIN_MOUSE_ID = "main"
+MOUSE_COLORS = [
+    "#2563eb",
+    "#dc2626",
+    "#059669",
+    "#d97706",
+    "#7c3aed",
+    "#0891b2",
+    "#db2777",
+    "#65a30d",
+    "#ea580c",
+    "#4f46e5",
+]
+
+
+class _MouseCancelled(Exception):
+    pass
+
+
+def normalize_mouse_id(value: Any = None) -> str:
+    """Map user/model mouse references to ``main`` or ``sub-1..sub-39``."""
+    if value is None:
+        return MAIN_MOUSE_ID
+    if isinstance(value, bool):
+        raise ValueError("mouse 通道只能是 main（主鼠标）或 sub-1 到 sub-39（子鼠标）。")
+    if isinstance(value, int):
+        if value == 0:
+            return MAIN_MOUSE_ID
+        if 1 <= value <= MAX_SUB_MICE:
+            return f"sub-{value}"
+        raise ValueError(f"mouse 通道超出范围：最多 40 路（1 个主鼠标 + {MAX_SUB_MICE} 个子鼠标）。")
+    text = str(value).strip().lower()
+    if not text or text in ("main", "primary", "master", "主鼠标", "mouse-0", "m0", "0"):
+        return MAIN_MOUSE_ID
+    m = re.fullmatch(r"(?:sub[-_ ]?|子鼠标\s*|m)(\d+)", text)
+    if m:
+        idx = int(m.group(1))
+        if 1 <= idx <= MAX_SUB_MICE:
+            return f"sub-{idx}"
+        raise ValueError(f"子鼠标编号必须在 1 到 {MAX_SUB_MICE} 之间（总通道数最多 {MAX_MOUSE_CHANNELS} 路）。")
+    raise ValueError("mouse 通道只能是 main（主鼠标）或 sub-1 到 sub-39（子鼠标）。")
+
+
+def mouse_label(mouse_id: str) -> str:
+    if mouse_id == MAIN_MOUSE_ID:
+        return "主鼠标"
+    return f"子鼠标 {mouse_id.split('-', 1)[1]}"
+
+
+def mouse_color(mouse_id: str) -> str:
+    if mouse_id == MAIN_MOUSE_ID:
+        return "#111111"
+    idx = max(0, int(mouse_id.split("-", 1)[1]) - 1)
+    return MOUSE_COLORS[idx % len(MOUSE_COLORS)]
+
+
+@dataclass
+class MouseChannel:
+    id: str
+    index: int
+    role: str
+    label: str
+    color: str
+    x: float = 0.5
+    y: float = 0.5
+    busy: bool = False
+    pressed: set[str] = field(default_factory=set)
+    last_action: str = ""
+    updated_at: float = 0.0
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "index": self.index,
+            "role": self.role,
+            "label": self.label,
+            "color": self.color,
+            "x": round(float(self.x), 1),
+            "y": round(float(self.y), 1),
+            "busy": bool(self.busy),
+            "pressed": sorted(self.pressed),
+            "lastAction": self.last_action,
+            "updatedAt": round(float(self.updated_at or time.time()), 2),
+        }
 
 # ---------------------------------------------------------------------------
 # Win32 constants / structures (only meaningful on Windows)
@@ -308,6 +399,21 @@ class WindowsComputer:
 
     def __init__(self) -> None:
         self._last_frame: dict[str, Any] | None = None
+        self._mouse_lock = threading.RLock()
+        self._mouse_io_lock = threading.RLock()
+        self._mouse_emit_lock = threading.Lock()
+        self._mouse_listener: Callable[[dict[str, Any]], None] | None = None
+        self._last_mouse_emit = 0.0
+        self._cancel_event = threading.Event()
+        self._mouse_channels: dict[str, MouseChannel] = {
+            MAIN_MOUSE_ID: MouseChannel(
+                id=MAIN_MOUSE_ID,
+                index=0,
+                role="main",
+                label="主鼠标",
+                color="#111111",
+            )
+        }
         if IS_WINDOWS:
             try:
                 _ensure_dpi_aware()
@@ -451,6 +557,16 @@ class WindowsComputer:
                     cursor = [int(round((pt.x - mon["left"]) * sx)), int(round((pt.y - mon["top"]) * sy))]
         except Exception:
             cursor = None
+        try:
+            with self._mouse_lock:
+                main = self._mouse_channels[MAIN_MOUSE_ID]
+                if cursor is not None and not main.busy:
+                    main.x, main.y = cursor
+                    main.updated_at = time.time()
+                self._sync_main_locked()
+            mice = self.mouse_snapshot()
+        except Exception:
+            mice = []
 
         return {
             "ok": True,
@@ -461,6 +577,9 @@ class WindowsComputer:
             "display_count": len(mons),
             "display_width": phys_w,
             "display_height": phys_h,
+            "display_left": int(mon["left"]),
+            "display_top": int(mon["top"]),
+            "mice": mice,
             "monitors": [
                 {
                     "index": m["index"],
@@ -475,33 +594,360 @@ class WindowsComputer:
         }
 
     # ---------------------------------------------------------------- mouse
-    def _move_cursor(self, x: Any, y: Any) -> tuple[int, int]:
-        px, py = self._to_physical(x, y)
-        user32.SetCursorPos(int(px), int(py))
-        return px, py
+    def _mouse_os_available(self) -> bool:
+        """Whether real Win32 mouse input can be injected (overridable in tests)."""
+        return bool(IS_WINDOWS)
 
-    def mouse_click(self, x: Any, y: Any, button: str = "left", clicks: Any = 1) -> dict[str, Any]:
+    def _os_cursor_pos(self) -> tuple[int, int] | None:
         if not IS_WINDOWS:
-            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+            return None
+        try:
+            pt = wintypes.POINT()
+            if user32.GetCursorPos(ctypes.byref(pt)):
+                return int(pt.x), int(pt.y)
+        except Exception:
+            pass
+        return None
+
+    def _os_set_cursor(self, px: int, py: int) -> None:
+        user32.SetCursorPos(int(px), int(py))
+
+    def _os_mouse_event(self, flag: int, data: int = 0) -> None:
+        user32.mouse_event(int(flag), 0, 0, int(data), 0)
+
+    def _mouse_flags(self, button: Any) -> tuple[int, int] | None:
         button = str(button or "left").lower()
-        flags = {
+        return {
             "left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
             "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
             "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
         }.get(button)
-        if not flags:
-            return {"ok": False, "error": "button 只能是 left、right 或 middle。"}
-        count = int(_clamp(_as_int(clicks, 1), 1, 3))
+
+    # ---------------------------------------------------------- mouse channels
+    def set_mouse_listener(self, callback: Callable[[dict[str, Any]], None] | None) -> None:
+        with self._mouse_emit_lock:
+            self._mouse_listener = callback
+
+    def _emit_mouse_state(self, force: bool = False) -> None:
+        with self._mouse_emit_lock:
+            callback = self._mouse_listener
+            if callback is None:
+                return
+            now = time.monotonic()
+            if not force and now - self._last_mouse_emit < 0.055:
+                return
+            self._last_mouse_emit = now
         try:
-            px, py = self._move_cursor(x, y)
-            time.sleep(0.05)
-            for i in range(count):
-                user32.mouse_event(flags[0], 0, 0, 0, 0)
-                time.sleep(0.025)
-                user32.mouse_event(flags[1], 0, 0, 0, 0)
-                if i + 1 < count:
-                    time.sleep(0.08)
-            time.sleep(0.08)
+            mice = self.mouse_snapshot()
+            callback(
+                {
+                    "mice": mice,
+                    "configured": len(mice),
+                    "max": MAX_MOUSE_CHANNELS,
+                    "active": sum(1 for m in mice if m.get("busy")),
+                }
+            )
+        except Exception:
+            pass
+
+    def _frame_dims_locked(self) -> tuple[float, float]:
+        frame = self._last_frame
+        if frame:
+            return max(1.0, float(frame.get("shot_w") or 1)), max(1.0, float(frame.get("shot_h") or 1))
+        try:
+            frame = self._frame_for_primary()
+            return max(1.0, float(frame["shot_w"])), max(1.0, float(frame["shot_h"]))
+        except Exception:
+            return 1600.0, 900.0
+
+    def _sync_main_locked(self) -> None:
+        main = self._mouse_channels.get(MAIN_MOUSE_ID)
+        if main is None or main.busy or not self._mouse_os_available():
+            return
+        frame = self._last_frame
+        if not frame:
+            return
+        pos = self._os_cursor_pos()
+        if pos is None:
+            return
+        px, py = pos
+        left, top = float(frame.get("left", 0)), float(frame.get("top", 0))
+        phys_w, phys_h = float(frame.get("phys_w") or 0), float(frame.get("phys_h") or 0)
+        if phys_w <= 0 or phys_h <= 0:
+            return
+        if left <= px < left + phys_w and top <= py < top + phys_h:
+            main.x = (px - left) * float(frame.get("shot_w") or phys_w) / phys_w
+            main.y = (py - top) * float(frame.get("shot_h") or phys_h) / phys_h
+            main.updated_at = time.time()
+
+    def _default_sub_position_locked(self, index: int) -> tuple[float, float]:
+        shot_w, shot_h = self._frame_dims_locked()
+        cols = 8
+        rows = 5
+        col = (max(1, index) - 1) % cols
+        row = ((max(1, index) - 1) // cols) % rows
+        x = shot_w * (0.10 + 0.80 * (col + 0.5) / cols)
+        y = shot_h * (0.15 + 0.70 * (row + 0.5) / rows)
+        return round(x, 1), round(y, 1)
+
+    def _ensure_channel_locked(self, mouse_id: str) -> MouseChannel:
+        mouse_id = normalize_mouse_id(mouse_id)
+        if mouse_id == MAIN_MOUSE_ID:
+            self._sync_main_locked()
+            return self._mouse_channels[MAIN_MOUSE_ID]
+        existing = self._mouse_channels.get(mouse_id)
+        if existing is not None:
+            return existing
+        if len(self._mouse_channels) >= MAX_MOUSE_CHANNELS:
+            raise ValueError(
+                f"鼠标通道已达到上限 {MAX_MOUSE_CHANNELS} 路（1 个主鼠标 + {MAX_SUB_MICE} 个子鼠标），无法再创建新的子鼠标。"
+            )
+        index = int(mouse_id.split("-", 1)[1])
+        x, y = self._default_sub_position_locked(index)
+        channel = MouseChannel(
+            id=mouse_id,
+            index=index,
+            role="sub",
+            label=mouse_label(mouse_id),
+            color=mouse_color(mouse_id),
+            x=x,
+            y=y,
+            updated_at=time.time(),
+        )
+        self._mouse_channels[mouse_id] = channel
+        return channel
+
+    def _ensure_channel(self, mouse: Any = None) -> tuple[MouseChannel, bool]:
+        mouse_id = normalize_mouse_id(mouse)
+        with self._mouse_lock:
+            created = mouse_id != MAIN_MOUSE_ID and mouse_id not in self._mouse_channels
+            channel = self._ensure_channel_locked(mouse_id)
+        if created:
+            self._emit_mouse_state(force=True)
+        return channel, created
+
+    def mouse_snapshot(self) -> list[dict[str, Any]]:
+        with self._mouse_lock:
+            self._sync_main_locked()
+            channels = sorted(self._mouse_channels.values(), key=lambda c: (c.index, c.id))
+            return [c.snapshot() for c in channels]
+
+    def _mouse_message(self, mice: list[dict[str, Any]]) -> str:
+        subs = sum(1 for m in mice if m.get("role") == "sub")
+        lines = [f"当前共 {len(mice)}/{MAX_MOUSE_CHANNELS} 路鼠标（1 个主鼠标 + {subs} 个子鼠标）。"]
+        for m in mice[:12]:
+            lines.append(f"- {m['label']}({m['id']})：({int(round(m['x']))},{int(round(m['y']))})")
+        if len(mice) > 12:
+            lines.append(f"……其余 {len(mice) - 12} 路省略。")
+        return "\n".join(lines)
+
+    def list_mouse_channels(self) -> dict[str, Any]:
+        mice = self.mouse_snapshot()
+        subs = sum(1 for m in mice if m.get("role") == "sub")
+        return {
+            "ok": True,
+            "summary": f"查看鼠标通道（{len(mice)}/{MAX_MOUSE_CHANNELS} 路）",
+            "message": self._mouse_message(mice),
+            "mice": mice,
+            "total": len(mice),
+            "subs": subs,
+            "max": MAX_MOUSE_CHANNELS,
+        }
+
+    def configure_mouse_channels(self, sub_count: Any = 0) -> dict[str, Any]:
+        try:
+            count = int(sub_count)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": f"sub_count 必须是 0 到 {MAX_SUB_MICE} 的整数。"}
+        if count < 0 or count > MAX_SUB_MICE:
+            return {
+                "ok": False,
+                "error": f"sub_count 必须在 0 到 {MAX_SUB_MICE} 之间（总计最多 {MAX_MOUSE_CHANNELS} 路：1 个主鼠标 + {MAX_SUB_MICE} 个子鼠标）。",
+            }
+        with self._mouse_lock:
+            self._sync_main_locked()
+            for idx in range(1, count + 1):
+                mid = f"sub-{idx}"
+                if mid not in self._mouse_channels:
+                    self._ensure_channel_locked(mid)
+            for mid in list(self._mouse_channels):
+                if mid == MAIN_MOUSE_ID:
+                    continue
+                idx = int(mid.split("-", 1)[1])
+                if idx > count:
+                    self._mouse_channels.pop(mid, None)
+            mice = [c.snapshot() for c in sorted(self._mouse_channels.values(), key=lambda c: c.index)]
+        self._emit_mouse_state(force=True)
+        total = 1 + count
+        return {
+            "ok": True,
+            "summary": f"配置多鼠标：1 主 + {count} 子（共 {total}/{MAX_MOUSE_CHANNELS} 路）",
+            "message": f"已启用 {count} 个子鼠标，共 {total} 路（1 个主鼠标 main + {count} 个子鼠标 sub-1..sub-{count or 0}，上限 {MAX_MOUSE_CHANNELS} 路）。"
+            if count
+            else f"已关闭全部子鼠标，仅保留主鼠标（共 1/{MAX_MOUSE_CHANNELS} 路）。",
+            "mice": mice,
+            "total": total,
+            "subs": count,
+            "max": MAX_MOUSE_CHANNELS,
+        }
+
+    def _clear_channel_flags_locked(self) -> None:
+        for channel in self._mouse_channels.values():
+            channel.busy = False
+            channel.pressed.clear()
+            channel.updated_at = time.time()
+
+    def reset_mouse_channels(self, clear_subs: bool = True) -> dict[str, Any]:
+        if self._mouse_os_available():
+            try:
+                for flag in (MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP):
+                    self._os_mouse_event(flag)
+            except Exception:
+                pass
+        with self._mouse_lock:
+            self._clear_channel_flags_locked()
+            if clear_subs:
+                for mid in list(self._mouse_channels):
+                    if mid != MAIN_MOUSE_ID:
+                        self._mouse_channels.pop(mid, None)
+            else:
+                for mid, channel in self._mouse_channels.items():
+                    if mid != MAIN_MOUSE_ID:
+                        channel.x, channel.y = self._default_sub_position_locked(channel.index)
+            self._sync_main_locked()
+            mice = [c.snapshot() for c in sorted(self._mouse_channels.values(), key=lambda c: c.index)]
+        self._emit_mouse_state(force=True)
+        return {
+            "ok": True,
+            "summary": "重置鼠标通道",
+            "message": "已释放全部鼠标按键并重置鼠标通道。" if clear_subs else "已释放全部鼠标按键并复位子鼠标位置。",
+            "mice": mice,
+            "total": len(mice),
+            "max": MAX_MOUSE_CHANNELS,
+        }
+
+    def begin_mouse_session(self) -> None:
+        """Reset virtual channels and cancellation flag before a computer task."""
+        self._cancel_event.clear()
+        with self._mouse_lock:
+            self._clear_channel_flags_locked()
+            for mid in list(self._mouse_channels):
+                if mid != MAIN_MOUSE_ID:
+                    self._mouse_channels.pop(mid, None)
+            self._sync_main_locked()
+
+    def _check_cancel(self) -> None:
+        if self._cancel_event.is_set():
+            raise _MouseCancelled()
+
+    def _clamp_point(self, x: Any, y: Any) -> tuple[float, float]:
+        with self._mouse_lock:
+            shot_w, shot_h = self._frame_dims_locked()
+        fx, fy = float(x), float(y)
+        return round(_clamp(fx, 0.0, max(0.0, shot_w - 1.0)), 1), round(_clamp(fy, 0.0, max(0.0, shot_h - 1.0)), 1)
+
+    def _set_channel_xy(
+        self,
+        channel: MouseChannel,
+        x: float,
+        y: float,
+        action: str | None = None,
+        busy: bool | None = None,
+    ) -> None:
+        with self._mouse_lock:
+            channel.x = float(x)
+            channel.y = float(y)
+            if action is not None:
+                channel.last_action = action
+            if busy is not None:
+                channel.busy = busy
+            channel.updated_at = time.time()
+
+    def _animate_virtual(self, channel: MouseChannel, from_x: float, from_y: float, to_x: float, to_y: float, duration_ms: int, action: str) -> None:
+        steps = 0 if duration_ms <= 0 else max(2, min(80, int(round(duration_ms / 16.0))))
+        if steps <= 0:
+            self._set_channel_xy(channel, to_x, to_y, action, True)
+            self._emit_mouse_state()
+            return
+        step_sec = max(0.0, duration_ms / 1000.0 / steps)
+        for i in range(1, steps + 1):
+            self._check_cancel()
+            t = i / steps
+            self._set_channel_xy(channel, from_x + (to_x - from_x) * t, from_y + (to_y - from_y) * t, action, True)
+            self._emit_mouse_state()
+            if step_sec > 0:
+                time.sleep(step_sec)
+
+    def _animate_main_os(self, channel: MouseChannel, from_x: float, from_y: float, to_x: float, to_y: float, duration_ms: int, action: str) -> None:
+        steps = 0 if duration_ms <= 0 else max(2, min(50, int(round(duration_ms / 18.0))))
+        with self._mouse_io_lock:
+            if steps <= 0:
+                px, py = self._to_physical(to_x, to_y)
+                self._os_set_cursor(px, py)
+                self._set_channel_xy(channel, to_x, to_y, action, True)
+                self._emit_mouse_state()
+                return
+            step_sec = max(0.0, duration_ms / 1000.0 / steps)
+            for i in range(1, steps + 1):
+                self._check_cancel()
+                t = i / steps
+                cx = from_x + (to_x - from_x) * t
+                cy = from_y + (to_y - from_y) * t
+                px, py = self._to_physical(cx, cy)
+                self._os_set_cursor(px, py)
+                self._set_channel_xy(channel, cx, cy, action, True)
+                self._emit_mouse_state()
+                if step_sec > 0:
+                    time.sleep(step_sec)
+
+    def _move_channel_to(self, mouse: Any, x: Any, y: Any, duration_ms: Any = 160) -> dict[str, Any]:
+        if not self._mouse_os_available():
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        try:
+            channel, _ = self._ensure_channel(mouse)
+            tx, ty = self._clamp_point(x, y)
+        except Exception as exc:
+            return {"ok": False, "error": f"鼠标移动失败：{exc}"}
+        dur = int(_clamp(_as_int(duration_ms, 160), 0, 3000))
+        with self._mouse_lock:
+            self._sync_main_locked()
+            from_x, from_y = float(channel.x), float(channel.y)
+            channel.busy = True
+            channel.last_action = "移动"
+            channel.updated_at = time.time()
+        self._emit_mouse_state(force=True)
+        completed = False
+        try:
+            if channel.id == MAIN_MOUSE_ID:
+                self._animate_main_os(channel, from_x, from_y, tx, ty, dur, "移动")
+            else:
+                self._animate_virtual(channel, from_x, from_y, tx, ty, dur, "移动")
+            self._check_cancel()
+            completed = True
+        except _MouseCancelled:
+            return {"ok": False, "error": "操作已中断。"}
+        except Exception as exc:
+            return {"ok": False, "error": f"鼠标移动失败：{exc}"}
+        finally:
+            with self._mouse_lock:
+                if completed:
+                    channel.x, channel.y = tx, ty
+                channel.busy = False
+                channel.updated_at = time.time()
+            self._emit_mouse_state(force=True)
+        summary = f"{channel.label}移动到 ({_as_int(tx)},{_as_int(ty)})"
+        return {
+            "ok": True,
+            "summary": summary,
+            "message": f"{channel.label}已移动到坐标 ({_as_int(tx)},{_as_int(ty)})。",
+            "cursor": [int(round(tx)), int(round(ty))],
+            "mouse": channel.id,
+        }
+
+    def _click_channel(self, channel: MouseChannel, x: Any, y: Any, button: str, count: int, flags: tuple[int, int]) -> dict[str, Any]:
+        try:
+            px, py = self._to_physical(x, y)
+            tx, ty = self._clamp_point(x, y)
         except Exception as exc:
             return {"ok": False, "error": f"鼠标点击失败：{exc}"}
         label = {"left": "左键", "right": "右键", "middle": "中键"}[button]
@@ -509,7 +955,91 @@ class WindowsComputer:
             label = "双击"
         elif count == 3:
             label = "三击"
-        return {"ok": True, "summary": f"{label} ({_as_int(x)},{_as_int(y)})", "message": f"已{label}坐标 ({_as_int(x)},{_as_int(y)})。", "cursor": [px, py]}
+        with self._mouse_lock:
+            channel.busy = True
+            channel.x, channel.y = tx, ty
+            channel.last_action = label
+            channel.updated_at = time.time()
+        self._emit_mouse_state(force=True)
+        is_main = channel.id == MAIN_MOUSE_ID
+        try:
+            with self._mouse_io_lock:
+                prev = None if is_main else self._os_cursor_pos()
+                down = False
+                try:
+                    self._check_cancel()
+                    self._os_set_cursor(int(px), int(py))
+                    time.sleep(0.04)
+                    for i in range(count):
+                        self._check_cancel()
+                        with self._mouse_lock:
+                            channel.pressed.add(button)
+                        self._emit_mouse_state()
+                        down = True
+                        self._os_mouse_event(flags[0])
+                        time.sleep(0.025)
+                        self._os_mouse_event(flags[1])
+                        down = False
+                        with self._mouse_lock:
+                            channel.pressed.discard(button)
+                        if i + 1 < count:
+                            time.sleep(0.08)
+                    time.sleep(0.06)
+                finally:
+                    if down:
+                        try:
+                            self._os_mouse_event(flags[1])
+                        except Exception:
+                            pass
+                    with self._mouse_lock:
+                        channel.pressed.discard(button)
+                    if prev is not None:
+                        try:
+                            self._os_set_cursor(int(prev[0]), int(prev[1]))
+                        except Exception:
+                            pass
+        except _MouseCancelled:
+            return {"ok": False, "error": "操作已中断。"}
+        except Exception as exc:
+            return {"ok": False, "error": f"鼠标点击失败：{exc}"}
+        finally:
+            with self._mouse_lock:
+                channel.pressed.discard(button)
+                channel.busy = False
+                channel.updated_at = time.time()
+            self._emit_mouse_state(force=True)
+        if is_main:
+            summary = f"{label} ({_as_int(x)},{_as_int(y)})"
+            message = f"已{label}坐标 ({_as_int(x)},{_as_int(y)})。"
+            cursor = [int(px), int(py)]
+        else:
+            summary = f"{channel.label} {label} ({_as_int(x)},{_as_int(y)})"
+            message = f"{channel.label}已{label}坐标 ({_as_int(x)},{_as_int(y)})。"
+            cursor = [int(round(tx)), int(round(ty))]
+        return {"ok": True, "summary": summary, "message": message, "cursor": cursor, "mouse": channel.id}
+
+    def _move_cursor(self, x: Any, y: Any) -> tuple[int, int]:
+        px, py = self._to_physical(x, y)
+        self._os_set_cursor(int(px), int(py))
+        with self._mouse_lock:
+            main = self._mouse_channels[MAIN_MOUSE_ID]
+            main.x, main.y = float(x), float(y)
+            main.updated_at = time.time()
+        return px, py
+
+    def mouse_click(self, x: Any, y: Any, button: str = "left", clicks: Any = 1, mouse: Any = None) -> dict[str, Any]:
+        if not self._mouse_os_available():
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        button = str(button or "left").lower()
+        flags = self._mouse_flags(button)
+        if not flags:
+            return {"ok": False, "error": "button 只能是 left、right 或 middle。"}
+        count = int(_clamp(_as_int(clicks, 1), 1, 3))
+        try:
+            channel, _ = self._ensure_channel(mouse)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        return self._click_channel(channel, x, y, button, count, flags)
 
     def mouse_drag(
         self,
@@ -519,68 +1049,337 @@ class WindowsComputer:
         to_y: Any,
         duration_ms: Any = 500,
         button: str = "left",
+        mouse: Any = None,
     ) -> dict[str, Any]:
-        if not IS_WINDOWS:
+        if not self._mouse_os_available():
             return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
         button = str(button or "left").lower()
-        flags = {
-            "left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
-            "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
-            "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
-        }.get(button)
+        flags = self._mouse_flags(button)
         if not flags:
             return {"ok": False, "error": "button 只能是 left、right 或 middle。"}
         try:
+            channel, _ = self._ensure_channel(mouse)
             p0 = self._to_physical(from_x, from_y)
             p1 = self._to_physical(to_x, to_y)
-            user32.SetCursorPos(int(p0[0]), int(p0[1]))
-            time.sleep(0.06)
-            dur = int(_clamp(_as_int(duration_ms, 500), 100, 3000))
-            steps = max(8, min(30, dur // 25))
-            user32.mouse_event(flags[0], 0, 0, 0, 0)
-            try:
-                time.sleep(0.04)
-                for i in range(1, steps + 1):
-                    t = i / steps
-                    px = int(round(p0[0] + (p1[0] - p0[0]) * t))
-                    py = int(round(p0[1] + (p1[1] - p0[1]) * t))
-                    user32.SetCursorPos(px, py)
-                    time.sleep(max(0.008, dur / 1000.0 / steps))
-            finally:
-                user32.mouse_event(flags[1], 0, 0, 0, 0)
-            time.sleep(0.08)
+            fx0, fy0 = self._clamp_point(from_x, from_y)
+            fx1, fy1 = self._clamp_point(to_x, to_y)
         except Exception as exc:
-            try:
-                user32.mouse_event(flags[1], 0, 0, 0, 0)
-            except Exception:
-                pass
             return {"ok": False, "error": f"鼠标拖动失败：{exc}"}
-        return {
-            "ok": True,
-            "summary": f"拖动 ({_as_int(from_x)},{_as_int(from_y)}) → ({_as_int(to_x)},{_as_int(to_y)})",
-            "message": f"已从 ({_as_int(from_x)},{_as_int(from_y)}) 拖动到 ({_as_int(to_x)},{_as_int(to_y)})。",
-        }
+        dur = int(_clamp(_as_int(duration_ms, 500), 100, 3000))
+        steps = max(8, min(30, dur // 25))
+        is_main = channel.id == MAIN_MOUSE_ID
+        with self._mouse_lock:
+            channel.busy = True
+            channel.x, channel.y = fx0, fy0
+            channel.last_action = "拖动"
+            channel.updated_at = time.time()
+        self._emit_mouse_state(force=True)
+        completed = False
+        try:
+            with self._mouse_io_lock:
+                prev = None if is_main else self._os_cursor_pos()
+                down = False
+                try:
+                    self._check_cancel()
+                    self._os_set_cursor(int(p0[0]), int(p0[1]))
+                    time.sleep(0.05)
+                    with self._mouse_lock:
+                        channel.pressed.add(button)
+                    self._os_mouse_event(flags[0])
+                    down = True
+                    try:
+                        time.sleep(0.04)
+                        for i in range(1, steps + 1):
+                            self._check_cancel()
+                            t = i / steps
+                            px = int(round(p0[0] + (p1[0] - p0[0]) * t))
+                            py = int(round(p0[1] + (p1[1] - p0[1]) * t))
+                            self._os_set_cursor(px, py)
+                            self._set_channel_xy(
+                                channel,
+                                fx0 + (fx1 - fx0) * t,
+                                fy0 + (fy1 - fy0) * t,
+                                "拖动",
+                                True,
+                            )
+                            self._emit_mouse_state()
+                            time.sleep(max(0.008, dur / 1000.0 / steps))
+                        self._check_cancel()
+                        completed = True
+                    finally:
+                        if down:
+                            self._os_mouse_event(flags[1])
+                            down = False
+                        with self._mouse_lock:
+                            channel.pressed.discard(button)
+                    time.sleep(0.06)
+                finally:
+                    if down:
+                        try:
+                            self._os_mouse_event(flags[1])
+                        except Exception:
+                            pass
+                    with self._mouse_lock:
+                        channel.pressed.discard(button)
+                    if prev is not None:
+                        try:
+                            self._os_set_cursor(int(prev[0]), int(prev[1]))
+                        except Exception:
+                            pass
+        except _MouseCancelled:
+            return {"ok": False, "error": "操作已中断。"}
+        except Exception as exc:
+            return {"ok": False, "error": f"鼠标拖动失败：{exc}"}
+        finally:
+            with self._mouse_lock:
+                if completed:
+                    channel.x, channel.y = fx1, fy1
+                channel.pressed.discard(button)
+                channel.busy = False
+                channel.updated_at = time.time()
+            self._emit_mouse_state(force=True)
+        if is_main:
+            summary = f"拖动 ({_as_int(from_x)},{_as_int(from_y)}) → ({_as_int(to_x)},{_as_int(to_y)})"
+            message = f"已从 ({_as_int(from_x)},{_as_int(from_y)}) 拖动到 ({_as_int(to_x)},{_as_int(to_y)})。"
+        else:
+            summary = f"{channel.label} 拖动 ({_as_int(from_x)},{_as_int(from_y)}) → ({_as_int(to_x)},{_as_int(to_y)})"
+            message = f"{channel.label}已从 ({_as_int(from_x)},{_as_int(from_y)}) 拖动到 ({_as_int(to_x)},{_as_int(to_y)})。"
+        return {"ok": True, "summary": summary, "message": message, "cursor": [int(round(fx1)), int(round(fy1))], "mouse": channel.id}
 
-    def mouse_scroll(self, direction: str, amount: Any = 3, x: Any = None, y: Any = None) -> dict[str, Any]:
-        if not IS_WINDOWS:
+    def mouse_scroll(self, direction: str, amount: Any = 3, x: Any = None, y: Any = None, mouse: Any = None) -> dict[str, Any]:
+        if not self._mouse_os_available():
             return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
         direction = str(direction or "down").lower()
         if direction not in ("up", "down"):
             return {"ok": False, "error": "direction 只能是 up 或 down。"}
         steps = int(_clamp(_as_int(amount, 3), 1, 20))
         try:
-            if x is not None and y is not None:
-                self._move_cursor(x, y)
-                time.sleep(0.05)
-            delta = 120 if direction == "up" else -120
-            for _ in range(steps):
-                user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta, 0)
-                time.sleep(0.035)
-            time.sleep(0.08)
+            channel, _ = self._ensure_channel(mouse)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        is_main = channel.id == MAIN_MOUSE_ID
+        target_xy: tuple[float, float] | None = None
+        if x is not None and y is not None:
+            try:
+                target_xy = self._clamp_point(x, y)
+            except Exception as exc:
+                return {"ok": False, "error": f"滚动失败：{exc}"}
+        with self._mouse_lock:
+            self._sync_main_locked()
+            if target_xy is not None:
+                channel.x, channel.y = target_xy
+            channel.busy = True
+            channel.last_action = "滚动"
+            channel.updated_at = time.time()
+        self._emit_mouse_state(force=True)
+        try:
+            with self._mouse_io_lock:
+                prev = None if is_main else self._os_cursor_pos()
+                try:
+                    if target_xy is not None:
+                        px, py = self._to_physical(target_xy[0], target_xy[1])
+                        self._os_set_cursor(int(px), int(py))
+                        time.sleep(0.04)
+                    elif not is_main:
+                        with self._mouse_lock:
+                            cx, cy = channel.x, channel.y
+                        px, py = self._to_physical(cx, cy)
+                        self._os_set_cursor(int(px), int(py))
+                        time.sleep(0.04)
+                    delta = 120 if direction == "up" else -120
+                    for _ in range(steps):
+                        self._check_cancel()
+                        self._os_mouse_event(MOUSEEVENTF_WHEEL, delta)
+                        time.sleep(0.035)
+                    time.sleep(0.05)
+                finally:
+                    if prev is not None:
+                        try:
+                            self._os_set_cursor(int(prev[0]), int(prev[1]))
+                        except Exception:
+                            pass
+        except _MouseCancelled:
+            return {"ok": False, "error": "操作已中断。"}
         except Exception as exc:
             return {"ok": False, "error": f"滚动失败：{exc}"}
+        finally:
+            with self._mouse_lock:
+                channel.busy = False
+                channel.updated_at = time.time()
+            self._emit_mouse_state(force=True)
         label = "向上" if direction == "up" else "向下"
-        return {"ok": True, "summary": f"{label}滚动 {steps} 格", "message": f"已{label}滚动 {steps} 格。"}
+        if is_main:
+            summary = f"{label}滚动 {steps} 格"
+            message = f"已{label}滚动 {steps} 格。"
+        else:
+            summary = f"{channel.label} {label}滚动 {steps} 格"
+            message = f"{channel.label}已{label}滚动 {steps} 格。"
+        return {"ok": True, "summary": summary, "message": message, "mouse": channel.id}
+
+    def multi_mouse(self, actions: Any) -> dict[str, Any]:
+        """Execute up to 40 mouse-channel actions concurrently."""
+        if not self._mouse_os_available():
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        if not isinstance(actions, list) or not actions:
+            return {"ok": False, "error": "actions 必须是非空数组，每项指定 mouse 和 action。"}
+        if len(actions) > MAX_MOUSE_CHANNELS:
+            return {
+                "ok": False,
+                "error": f"一次最多并发 {MAX_MOUSE_CHANNELS} 路鼠标动作（1 个主鼠标 + {MAX_SUB_MICE} 个子鼠标）。",
+            }
+        parsed: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        try:
+            for idx, item in enumerate(actions, start=1):
+                if not isinstance(item, dict):
+                    raise ValueError(f"第 {idx} 个动作必须是对象。")
+                mouse_id = normalize_mouse_id(item.get("mouse") if item.get("mouse") is not None else item.get("mouse_id"))
+                if mouse_id in seen:
+                    raise ValueError(f"同一批 multi_mouse 中鼠标通道 {mouse_id} 重复，每个通道每批只能执行一个动作。")
+                kind = str(item.get("action") or item.get("type") or "").strip().lower()
+                if kind not in ("move", "click", "drag", "scroll"):
+                    raise ValueError(f"第 {idx} 个动作的 action 只能是 move、click、drag 或 scroll。")
+                if kind in ("move", "click") and (item.get("x") is None or item.get("y") is None):
+                    raise ValueError(f"第 {idx} 个 {kind} 动作缺少 x 或 y。")
+                if kind == "drag" and any(item.get(k) is None for k in ("from_x", "from_y", "to_x", "to_y")):
+                    raise ValueError(f"第 {idx} 个 drag 动作缺少 from_x/from_y/to_x/to_y。")
+                if kind == "click" and item.get("button") is not None and not self._mouse_flags(item.get("button")):
+                    raise ValueError(f"第 {idx} 个动作的 button 只能是 left、right 或 middle。")
+                if kind == "drag" and item.get("button") is not None and not self._mouse_flags(item.get("button")):
+                    raise ValueError(f"第 {idx} 个动作的 button 只能是 left、right 或 middle。")
+                if kind == "scroll" and str(item.get("direction") or "down").lower() not in ("up", "down"):
+                    raise ValueError(f"第 {idx} 个 scroll 动作的 direction 只能是 up 或 down。")
+                try:
+                    delay = int(_clamp(_as_int(item.get("delay_ms", 0), 0), 0, 3000))
+                except Exception:
+                    delay = 0
+                seen.add(mouse_id)
+                parsed.append({**item, "mouse": mouse_id, "action": kind, "delay": delay})
+            with self._mouse_lock:
+                channels = {entry["mouse"]: self._ensure_channel_locked(entry["mouse"]) for entry in parsed}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
+        start_gate = threading.Event()
+        active_lock = threading.Lock()
+        active = {"now": 0, "peak": 0}
+
+        def run_one(entry: dict[str, Any]) -> dict[str, Any]:
+            mouse_id = entry["mouse"]
+            kind = entry["action"]
+            t0 = time.perf_counter()
+            if entry["delay"] > 0:
+                if self._cancel_event.wait(entry["delay"] / 1000.0):
+                    return self._multi_error(mouse_id, kind, t0, "操作已中断。")
+            start_gate.wait(timeout=10.0)
+            with active_lock:
+                active["now"] += 1
+                active["peak"] = max(active["peak"], active["now"])
+            try:
+                self._check_cancel()
+                duration = _as_int(entry.get("duration_ms", 160 if kind in ("move", "click") else 450), 160 if kind in ("move", "click") else 450)
+                if kind == "move":
+                    res = self._move_channel_to(mouse_id, entry.get("x"), entry.get("y"), duration)
+                elif kind == "click":
+                    dur = int(_clamp(duration, 0, 3000))
+                    if dur > 0:
+                        with self._mouse_lock:
+                            ch = channels[mouse_id]
+                            sx, sy = float(ch.x), float(ch.y)
+                            ch.busy = True
+                            ch.last_action = "移动"
+                        self._emit_mouse_state(force=True)
+                        try:
+                            tx, ty = self._clamp_point(entry.get("x"), entry.get("y"))
+                            if mouse_id == MAIN_MOUSE_ID:
+                                self._animate_main_os(ch, sx, sy, tx, ty, dur, "移动")
+                            else:
+                                self._animate_virtual(ch, sx, sy, tx, ty, dur, "移动")
+                        finally:
+                            with self._mouse_lock:
+                                ch.busy = False
+                                ch.updated_at = time.time()
+                        self._check_cancel()
+                    res = self.mouse_click(entry.get("x"), entry.get("y"), entry.get("button", "left"), entry.get("clicks", 1), mouse=mouse_id)
+                elif kind == "drag":
+                    res = self.mouse_drag(
+                        entry.get("from_x"),
+                        entry.get("from_y"),
+                        entry.get("to_x"),
+                        entry.get("to_y"),
+                        duration,
+                        entry.get("button", "left"),
+                        mouse=mouse_id,
+                    )
+                else:
+                    res = self.mouse_scroll(
+                        entry.get("direction", "down"),
+                        entry.get("amount", 3),
+                        entry.get("x"),
+                        entry.get("y"),
+                        mouse=mouse_id,
+                    )
+            except _MouseCancelled:
+                res = {"ok": False, "error": "操作已中断。"}
+            except Exception as exc:
+                res = {"ok": False, "error": str(exc)}
+            finally:
+                with active_lock:
+                    active["now"] -= 1
+            if not res.get("ok"):
+                return self._multi_error(mouse_id, kind, t0, str(res.get("error") or "操作失败"))
+            return {
+                "ok": True,
+                "mouse": mouse_id,
+                "label": channels[mouse_id].label,
+                "action": kind,
+                "summary": str(res.get("summary") or ""),
+                "message": str(res.get("message") or ""),
+                "elapsedMs": int(round((time.perf_counter() - t0) * 1000)),
+            }
+
+        wall0 = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=len(parsed), thread_name_prefix="vc-mouse") as pool:
+            futures = [pool.submit(run_one, entry) for entry in parsed]
+            time.sleep(0.02)
+            start_gate.set()
+            results = [fut.result() for fut in futures]
+        elapsed_ms = int(round((time.perf_counter() - wall0) * 1000))
+        ok_count = sum(1 for r in results if r.get("ok"))
+        failed_count = len(results) - ok_count
+        lines = [
+            f"- {r.get('label') or mouse_label(r['mouse'])}（{r['mouse']}）{r.get('action')}："
+            f"{r.get('summary') if r.get('ok') else r.get('error')}"
+            for r in results
+        ]
+        header = f"多鼠标并发 {len(parsed)} 路（成功 {ok_count} 路"
+        if failed_count:
+            header += f"，失败 {failed_count} 路"
+        header += f"，耗时 {elapsed_ms}ms）"
+        payload: dict[str, Any] = {
+            "ok": failed_count == 0,
+            "summary": header,
+            "message": header + "：\n" + "\n".join(lines),
+            "results": results,
+            "elapsed_ms": elapsed_ms,
+            "max_concurrency": active["peak"],
+            "channels_used": len(parsed),
+            "limit": MAX_MOUSE_CHANNELS,
+            "mice": self.mouse_snapshot(),
+        }
+        if failed_count:
+            payload["error"] = f"{failed_count} 路子鼠标动作失败，详见 results。"
+        return payload
+
+    def _multi_error(self, mouse_id: str, kind: str, t0: float, error: str) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "mouse": mouse_id,
+            "label": mouse_label(mouse_id),
+            "action": kind,
+            "error": error,
+            "elapsedMs": int(round((time.perf_counter() - t0) * 1000)),
+        }
 
     # ---------------------------------------------------------------- keyboard
     def _send_inputs(self, inputs: list[INPUT]) -> int:
@@ -709,19 +1508,35 @@ class WindowsComputer:
         return {"ok": True, "summary": f"按键 {disp}", "message": f"已按下 {disp}。"}
 
     def release_all(self) -> None:
-        """Release mouse buttons and modifier keys after an interrupted run."""
-        if not IS_WINDOWS:
-            return
-        for flag in (MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP):
-            try:
-                user32.mouse_event(flag, 0, 0, 0, 0)
-            except Exception:
-                pass
-        for vk in (0x11, 0x12, 0x10, 0x5B, 0xA2, 0xA3, 0xA4, 0xA5, 0x5C):
-            try:
-                self._key_event(vk, up=True)
-            except Exception:
-                pass
+        """Abort running mouse tasks, release buttons/modifiers and clear channel state."""
+        self._cancel_event.set()
+        acquired = False
+        try:
+            acquired = self._mouse_io_lock.acquire(timeout=1.0)
+        except Exception:
+            acquired = False
+        try:
+            if self._mouse_os_available():
+                for flag in (MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP):
+                    try:
+                        self._os_mouse_event(flag)
+                    except Exception:
+                        pass
+            if IS_WINDOWS:
+                for vk in (0x11, 0x12, 0x10, 0x5B, 0xA2, 0xA3, 0xA4, 0xA5, 0x5C):
+                    try:
+                        self._key_event(vk, up=True)
+                    except Exception:
+                        pass
+        finally:
+            if acquired:
+                try:
+                    self._mouse_io_lock.release()
+                except Exception:
+                    pass
+        with self._mouse_lock:
+            self._clear_channel_flags_locked()
+        self._emit_mouse_state(force=True)
 
     # ---------------------------------------------------------------- windows / apps
     def _iter_windows(self) -> list[dict[str, Any]]:
@@ -1007,7 +1822,13 @@ class WindowsComputer:
             if name == "screenshot":
                 return self.screenshot(display=args.get("display", 1))
             if name == "mouse_click":
-                return self.mouse_click(args.get("x"), args.get("y"), args.get("button", "left"), args.get("clicks", 1))
+                return self.mouse_click(
+                    args.get("x"),
+                    args.get("y"),
+                    args.get("button", "left"),
+                    args.get("clicks", 1),
+                    mouse=args.get("mouse"),
+                )
             if name == "mouse_drag":
                 return self.mouse_drag(
                     args.get("from_x"),
@@ -1016,9 +1837,30 @@ class WindowsComputer:
                     args.get("to_y"),
                     args.get("duration_ms", 500),
                     args.get("button", "left"),
+                    mouse=args.get("mouse"),
                 )
             if name == "mouse_scroll":
-                return self.mouse_scroll(args.get("direction", "down"), args.get("amount", 3), args.get("x"), args.get("y"))
+                return self.mouse_scroll(
+                    args.get("direction", "down"),
+                    args.get("amount", 3),
+                    args.get("x"),
+                    args.get("y"),
+                    mouse=args.get("mouse"),
+                )
+            if name == "multi_mouse":
+                return self.multi_mouse(args.get("actions"))
+            if name == "mouse_channels":
+                action = str(args.get("action") or "list").lower()
+                if action in ("list", "status", "get"):
+                    return self.list_mouse_channels()
+                if action in ("configure", "config", "set", "create", "enable"):
+                    sub_count = args.get("sub_count")
+                    if sub_count is None:
+                        sub_count = args.get("count", 0)
+                    return self.configure_mouse_channels(sub_count)
+                if action in ("reset", "clear", "close", "release"):
+                    return self.reset_mouse_channels(clear_subs=True)
+                return {"ok": False, "error": "mouse_channels 的 action 只能是 list、configure 或 reset。"}
             if name == "type_text":
                 return self.type_text(args.get("text", ""))
             if name == "press_key":
@@ -1069,6 +1911,10 @@ COMPUTER_TOOLS: list[dict[str, Any]] = [
                     "y": _num("相对于最新截图左上角的 Y 像素坐标"),
                     "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "鼠标按键，默认 left"},
                     "clicks": _num("点击次数：1 单击、2 双击、3 三击，默认 1"),
+                    "mouse": {
+                        "type": "string",
+                        "description": "可选鼠标通道：main（主鼠标，默认）或 sub-1 到 sub-39（子鼠标）。多路同时操作优先用 multi_mouse。",
+                    },
                 },
                 "required": ["x", "y"],
             },
@@ -1088,6 +1934,10 @@ COMPUTER_TOOLS: list[dict[str, Any]] = [
                     "to_y": _num("终点 Y 坐标（截图坐标）"),
                     "duration_ms": _num("拖动持续时间（毫秒），默认 500"),
                     "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "鼠标按键，默认 left"},
+                    "mouse": {
+                        "type": "string",
+                        "description": "可选鼠标通道：main（主鼠标，默认）或 sub-1 到 sub-39（子鼠标）。多路同时操作优先用 multi_mouse。",
+                    },
                 },
                 "required": ["from_x", "from_y", "to_x", "to_y"],
             },
@@ -1105,8 +1955,75 @@ COMPUTER_TOOLS: list[dict[str, Any]] = [
                     "amount": _num("滚动格数 1-20，默认 3"),
                     "x": _num("可选：滚动前将鼠标移动到的 X 坐标（截图坐标）"),
                     "y": _num("可选：滚动前将鼠标移动到的 Y 坐标（截图坐标）"),
+                    "mouse": {
+                        "type": "string",
+                        "description": "可选鼠标通道：main（主鼠标，默认）或 sub-1 到 sub-39（子鼠标）。",
+                    },
                 },
                 "required": ["direction"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "multi_mouse",
+            "description": (
+                "多鼠标并发：同时在多个鼠标通道上执行动作，最多 40 路并发（1 个主鼠标 main + 最多 39 个子鼠标 sub-1..sub-39）。"
+                "所有动作同时开始：子鼠标会并发移动到各自目标并显示为独立虚拟指针，点击/拖动/滚动会按输入顺序自动串行落到系统光标后恢复主鼠标。"
+                "适合需要同时在多个区域点击、拖动或滚动，或演示/执行多路并行任务。每个鼠标通道在一批里只能出现一次。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "actions": {
+                        "type": "array",
+                        "maxItems": 40,
+                        "description": "并发动作列表，最多 40 项（每项指定一个鼠标通道）",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "mouse": {
+                                    "type": "string",
+                                    "description": "鼠标通道：main（主鼠标）或 sub-1..sub-39（子鼠标），默认 main",
+                                },
+                                "action": {"type": "string", "enum": ["move", "click", "drag", "scroll"], "description": "动作类型"},
+                                "x": _num("move/click 的目标 X 坐标（截图坐标），scroll 的可选 X 坐标"),
+                                "y": _num("move/click 的目标 Y 坐标（截图坐标），scroll 的可选 Y 坐标"),
+                                "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "click/drag 的鼠标按键，默认 left"},
+                                "clicks": _num("click 的点击次数：1 单击、2 双击、3 三击，默认 1"),
+                                "from_x": _num("drag 起点 X 坐标（截图坐标）"),
+                                "from_y": _num("drag 起点 Y 坐标（截图坐标）"),
+                                "to_x": _num("drag 终点 X 坐标（截图坐标）"),
+                                "to_y": _num("drag 终点 Y 坐标（截图坐标）"),
+                                "direction": {"type": "string", "enum": ["up", "down"], "description": "scroll 的滚动方向"},
+                                "amount": _num("scroll 滚动格数 1-20，默认 3"),
+                                "duration_ms": _num("移动/拖动持续时间（毫秒）；move 与 click 默认 160，drag 默认 450"),
+                                "delay_ms": _num("可选：该路动作延迟多少毫秒开始（0-3000），用于错峰并发，默认 0"),
+                            },
+                            "required": ["action"],
+                        },
+                    },
+                },
+                "required": ["actions"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mouse_channels",
+            "description": (
+                "管理多鼠标通道（上限 40 路 = 1 个主鼠标 + 39 个子鼠标）。"
+                "action=list 查看已启用通道与坐标；action=configure 用 sub_count 设置启用多少个子鼠标（0-39）；action=reset 释放所有按键并关闭子鼠标。"
+                "通常直接调用 multi_mouse 即可按需自动创建子鼠标，只有需要预先准备或查询通道时才调用本工具。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "configure", "reset"], "description": "管理动作，默认 list"},
+                    "sub_count": _num("action=configure 时启用的子鼠标数量，0-39（加上主鼠标总计最多 40 路）"),
+                },
             },
         },
     },
@@ -1198,7 +2115,12 @@ COMPUTER_USE_ADDENDUM = (
     "3. 优先使用可靠快捷方式（如启动应用、快捷键、地址栏、搜索框），减少逐像素点击；如果某个操作没有生效，先重新截图分析原因，不要重复同样的失败操作超过两次。\n"
     "4. 简短说明你正在做什么；任务完成后用简洁自然的中文总结已经完成的操作和看到的结果，不要输出内部 JSON、工具名或坐标细节。\n"
     "5. 安全边界：删除文件、覆盖文件、关闭有未保存内容的窗口、发送消息或邮件、付款下单、修改账号密码或系统设置等不可逆/影响他人的操作，必须先向用户说明并等待用户明确确认，不要擅自执行；绝不输入密码、验证码、银行卡等敏感信息。如果无法安全完成，直接说明原因。\n"
-    "6. 每轮只做一件明确的小步骤；用户在等待时可以随时中断你。"
+    "6. 每轮只做一件明确的小步骤；用户在等待时可以随时中断你。\n"
+    "7. 多鼠标并发：系统最多支持 40 路鼠标——1 个主鼠标（mouse=\"main\"）和最多 39 个子鼠标（mouse=\"sub-1\"…\"sub-39\"）。"
+    "需要同时在多个区域操作时，优先调用 multi_mouse 一次并发执行多路动作（每路一个动作、同一通道每批不能重复）；"
+    "普通单步操作继续用 mouse_click / mouse_drag / mouse_scroll，并可传 mouse 指定子鼠标。"
+    "子鼠标会作为独立虚拟指针同时显示在屏幕浮层上；Windows 只有一个系统光标，所以底层点击、拖动、滚动输入会自动串行执行并在子鼠标操作后恢复主鼠标位置。"
+    "需要预先启用多路通道或查看坐标时可用 mouse_channels（configure 的 sub_count 取 0-39）。"
 )
 
 
@@ -1223,9 +2145,25 @@ def parse_tool_arguments(raw: Any) -> tuple[dict[str, Any] | None, str]:
 def format_result_for_model(result: dict[str, Any]) -> str:
     """Compact JSON/text fed back to the model as the tool message."""
     if not result.get("ok"):
-        return json.dumps({"ok": False, "error": result.get("error") or "操作失败"}, ensure_ascii=False)
-    payload: dict[str, Any] = {"ok": True, "message": result.get("message") or result.get("summary") or "操作完成"}
-    for key in ("cursor", "windows", "window"):
+        payload: dict[str, Any] = {"ok": False, "error": result.get("error") or "操作失败"}
+        if result.get("results") is not None:
+            payload["results"] = result["results"]
+        return json.dumps(payload, ensure_ascii=False)
+    payload = {"ok": True, "message": result.get("message") or result.get("summary") or "操作完成"}
+    for key in (
+        "cursor",
+        "mouse",
+        "windows",
+        "window",
+        "results",
+        "elapsed_ms",
+        "max_concurrency",
+        "channels_used",
+        "limit",
+        "total",
+        "subs",
+        "max",
+    ):
         if result.get(key) is not None:
             payload[key] = result[key]
     if "width" in result:

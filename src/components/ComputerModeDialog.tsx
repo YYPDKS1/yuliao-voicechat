@@ -46,14 +46,14 @@ export function ComputerModeDialog({ open, aiName = 'AI', onCancel, onConfirm }:
             <Eye size={17} strokeWidth={1.8} />
             <div>
               <strong>看屏幕</strong>
-              <span>操作前后会截取当前显示器的画面并发送给 {aiName}，用来辨认界面和确认结果。</span>
+              <span>操作前后会截取当前显示器的画面并发送给 {aiName}，用来辨认界面和确认结果；透明多鼠标浮层会被系统排除在截图之外。</span>
             </div>
           </li>
           <li>
             <MousePointerClick size={17} strokeWidth={1.8} />
             <div>
-              <strong>操作电脑</strong>
-              <span>可以移动和点击鼠标、拖动、滚动、输入文字、按快捷键、打开应用和切换窗口。</span>
+              <strong>操作电脑（支持多鼠标并发）</strong>
+              <span>可以移动和点击鼠标、拖动、滚动、输入文字、按快捷键、打开应用和切换窗口。最多支持 40 路鼠标并发：1 个主鼠标 + 39 个虚拟子鼠标，子指针会显示在屏幕浮层上，不会出现在截图里。</span>
             </div>
           </li>
           <li>

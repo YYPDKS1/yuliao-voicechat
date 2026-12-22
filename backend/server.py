@@ -29,8 +29,11 @@ from fastapi.responses import JSONResponse, Response
 from computer import (
     COMPUTER_TOOLS,
     COMPUTER_USE_ADDENDUM,
+    MAX_MOUSE_CHANNELS,
     WindowsComputer,
     format_result_for_model,
+    mouse_label,
+    normalize_mouse_id,
     parse_tool_arguments,
 )
 from config import APP_VERSION, ConfigError, ConfigStore, resolve_tts_instruction, resolve_tts_parts
@@ -78,12 +81,36 @@ def _fmt_coord(value: Any) -> str:
         return "?"
 
 
+def _mouse_prefix(args: dict[str, Any]) -> str:
+    try:
+        mid = normalize_mouse_id(args.get("mouse"))
+    except Exception:
+        return ""
+    return "" if mid == "main" else f"{mouse_label(mid)} "
+
+
 def _tool_title(name: str, args: dict[str, Any]) -> str:
     if not isinstance(args, dict):
         args = {}
     if name == "screenshot":
         disp = _fmt_coord(args.get("display", 1))
         return f"查看屏幕（显示器 {disp}）" if disp not in ("1", "?") else "查看屏幕"
+    if name == "multi_mouse":
+        actions = args.get("actions")
+        count = len(actions) if isinstance(actions, list) else 0
+        return f"多鼠标并发（{count} 路）" if count else "多鼠标并发"
+    if name == "mouse_channels":
+        action = str(args.get("action") or "list").lower()
+        if action in ("configure", "config", "set", "create", "enable"):
+            raw = args.get("sub_count") if args.get("sub_count") is not None else args.get("count", 0)
+            try:
+                sub_count = max(0, min(MAX_MOUSE_CHANNELS - 1, int(raw)))
+                return f"配置多鼠标（1 主 + {sub_count} 子）"
+            except (TypeError, ValueError):
+                return "配置多鼠标"
+        if action in ("reset", "clear", "close", "release"):
+            return "重置鼠标通道"
+        return "查看鼠标通道"
     if name == "mouse_click":
         x, y = _fmt_coord(args.get("x")), _fmt_coord(args.get("y"))
         button = str(args.get("button") or "left").lower()
@@ -101,10 +128,10 @@ def _tool_title(name: str, args: dict[str, Any]) -> str:
             verb = "三击"
         else:
             verb = "点击"
-        return f"{verb} ({x},{y})"
+        return f"{_mouse_prefix(args)}{verb} ({x},{y})"
     if name == "mouse_drag":
         return (
-            f"拖动 ({_fmt_coord(args.get('from_x'))},{_fmt_coord(args.get('from_y'))}) → "
+            f"{_mouse_prefix(args)}拖动 ({_fmt_coord(args.get('from_x'))},{_fmt_coord(args.get('from_y'))}) → "
             f"({_fmt_coord(args.get('to_x'))},{_fmt_coord(args.get('to_y'))})"
         )
     if name == "mouse_scroll":
@@ -113,7 +140,7 @@ def _tool_title(name: str, args: dict[str, Any]) -> str:
             amount = int(args.get("amount") or 3)
         except (TypeError, ValueError):
             amount = 3
-        return f"{direction}滚动 {amount} 格"
+        return f"{_mouse_prefix(args)}{direction}滚动 {amount} 格"
     if name == "type_text":
         text = args.get("text")
         if not isinstance(text, str) or not text:
@@ -347,7 +374,10 @@ class WSConnection:
             "display_count": shot.get("display_count"),
             "display_width": shot.get("display_width"),
             "display_height": shot.get("display_height"),
+            "display_left": shot.get("display_left"),
+            "display_top": shot.get("display_top"),
             "cursor": shot.get("cursor"),
+            "mice": shot.get("mice") or [],
             "caption": caption,
         }
 
@@ -355,6 +385,16 @@ class WSConnection:
         parts: list[str] = []
         reasoning_parts: list[str] = []
         computer_started = False
+        mouse_events_on = {"active": False}
+
+        def stop_mouse_events() -> None:
+            mouse_events_on["active"] = False
+            if hasattr(self.computer, "set_mouse_listener"):
+                try:
+                    self.computer.set_mouse_listener(None)
+                except Exception:
+                    pass
+
         try:
             cfg = self.store.get()
             base_prompt = str(cfg.get("system_prompt") or "").strip()
@@ -390,6 +430,28 @@ class WSConnection:
             max_steps = self.max_computer_steps
             await self.send({"type": "computer_start", "request_id": rid, "max_steps": max_steps})
             computer_started = True
+            try:
+                if hasattr(self.computer, "begin_mouse_session"):
+                    self.computer.begin_mouse_session()
+                if hasattr(self.computer, "set_mouse_listener"):
+                    loop = asyncio.get_running_loop()
+
+                    def _on_mouse_state(payload: dict[str, Any]) -> None:
+                        if not mouse_events_on["active"]:
+                            return
+                        try:
+                            data = payload if isinstance(payload, dict) else {}
+                            asyncio.run_coroutine_threadsafe(
+                                self.send({"type": "mouse_state", "request_id": rid, **data}),
+                                loop,
+                            )
+                        except Exception:
+                            pass
+
+                    self.computer.set_mouse_listener(_on_mouse_state)
+                    mouse_events_on["active"] = True
+            except Exception:
+                pass
 
             shot = await asyncio.to_thread(self.computer.screenshot)
             if not shot.get("ok"):
@@ -554,6 +616,7 @@ class WSConnection:
                 content = "已完成操作。"
                 parts.append(content)
                 await self.send({"type": "chat_delta", "request_id": rid, "content": content})
+            stop_mouse_events()
             await self.send({"type": "computer_end", "request_id": rid, "status": "done", "steps": step_counter})
             await self.send(
                 {
@@ -564,6 +627,7 @@ class WSConnection:
                 }
             )
         except asyncio.CancelledError:
+            stop_mouse_events()
             try:
                 self.computer.release_all()
             except Exception:
@@ -579,11 +643,13 @@ class WSConnection:
                 }
             )
         except LLMError as exc:
+            stop_mouse_events()
             if computer_started:
                 await self.send({"type": "computer_end", "request_id": rid, "status": "error", "error": exc.message})
             await self.send({"type": "chat_error", "request_id": rid, "message": exc.message, "code": exc.code})
         except Exception as exc:  # pragma: no cover - defensive
             logger.exception("Unexpected computer chat error")
+            stop_mouse_events()
             try:
                 self.computer.release_all()
             except Exception:

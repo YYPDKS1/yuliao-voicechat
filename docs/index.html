@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>语聊 VoiceChat — 本地离线的 Windows AI 语音伙伴</title>
-  <meta name="description" content="语聊 VoiceChat 是一款 Windows 桌面 AI 语音聊天应用：支持 DeepSeek、OpenAI、Anthropic Claude 等 24+ 服务商与任意自定义 API，SenseVoice 语音识别与 Breeze TTS 2 语音合成全部在本机离线完成。支持沉浸式语音通话、随时打断与电脑模式。">
+  <meta name="description" content="语聊 VoiceChat 是一款 Windows 桌面 AI 语音聊天应用：支持 DeepSeek、OpenAI、Anthropic Claude 等 24+ 服务商与任意自定义 API，SenseVoice 语音识别与 Breeze TTS 2 语音合成全部在本机离线完成。支持沉浸式语音通话、随时打断与电脑模式，最多 40 路多鼠标并发。">
   <meta name="author" content="VoiceChat">
   <meta name="theme-color" content="#fafafa">
   <meta property="og:type" content="website">
@@ -88,7 +88,7 @@
     <section class="hero" id="top">
       <div class="container">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span>v2.1.0 已发布 · 多服务商 · 自定义 API</p>
+          <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span>v2.2.0 已发布 · 40 路多鼠标并发</p>
           <h1>像打电话一样，<br><span class="grad-text">和 AI 聊天。</span></h1>
           <p class="lead">语聊 VoiceChat 把 24+ 家 AI 服务商与自定义 API 的流式对话、SenseVoice 的语音识别和 Breeze TTS 2 的语音合成装进你的电脑。语音全部在本机离线完成——装好即用，开口即聊。</p>
           <div class="hero-cta">
@@ -110,7 +110,7 @@
             <img src="assets/screenshots/chat-light.png" width="1180" height="820" alt="语聊 VoiceChat 浅色主界面：左侧为会话列表，中间为 AI 流式对话，底部输入框可切换语音通话与电脑模式。" loading="eager" fetchpriority="high" decoding="async">
           </figure>
           <div class="float-chip chip-1" aria-hidden="true"><span class="chip-dot"></span>本地语音引擎就绪</div>
-          <div class="float-chip chip-2" aria-hidden="true"><span class="chip-dot"></span>24+ 服务商 · 自定义 API</div>
+          <div class="float-chip chip-2" aria-hidden="true"><span class="chip-dot"></span>40 路多鼠标并发</div>
           <div class="float-chip chip-3" aria-hidden="true"><span class="chip-dot"></span>随时开口打断</div>
         </div>
 
@@ -118,7 +118,7 @@
           <div class="stat"><dt>24+</dt><dd>AI 服务商，另支持任意自定义 API</dd></div>
           <div class="stat"><dt>12 种</dt><dd>预设音色 · 7 种声音风格</dd></div>
           <div class="stat"><dt>100%</dt><dd>语音识别与合成在本机离线完成</dd></div>
-          <div class="stat"><dt>10 个</dt><dd>电脑工具，看屏幕也能动手操作</dd></div>
+          <div class="stat"><dt>12 个</dt><dd>电脑工具 · 最多 40 路多鼠标并发</dd></div>
         </dl>
       </div>
     </section>
@@ -193,7 +193,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
             </div>
             <h3>电脑模式</h3>
-            <p>让 AI 看见你的屏幕，并通过鼠标、键盘、打开应用等工具替你完成任务。每一步都有截图回传，过程实时可见、随时可停。</p>
+            <p>让 AI 看见你的屏幕，并通过鼠标、键盘、打开应用等工具替你完成任务；2.2.0 支持最多 40 路鼠标并发（1 个主鼠标 + 39 个虚拟子鼠标）。每一步都有截图回传，过程实时可见、随时可停。</p>
           </article>
 
           <article class="feature reveal">
@@ -339,7 +339,7 @@
             <h2>让 AI 看见屏幕，<br>也替你动手。</h2>
             <p class="section-lead">开启电脑模式后，语聊会截取当前屏幕交给当前 AI 模型判断；每执行一步操作就重新截图，直到完成任务并用自然语言总结结果。</p>
             <ul class="check-list">
-              <li><span class="check" aria-hidden="true">✓</span>10 个电脑工具：截图、点击、拖动、滚动、输入文字、快捷键、窗口、启动应用、等待等</li>
+              <li><span class="check" aria-hidden="true">✓</span>12 个电脑工具：截图、点击、拖动、滚动、多鼠标并发（最多 40 路）、鼠标通道、输入文字、快捷键、窗口、启动应用、等待等</li>
               <li><span class="check" aria-hidden="true">✓</span>支持多显示器与高 DPI 缩放，坐标自动换算</li>
               <li><span class="check" aria-hidden="true">✓</span>右下角浮层实时显示最新截图、当前步骤与停止按钮</li>
               <li><span class="check" aria-hidden="true">✓</span>全局快捷键 Ctrl + Alt + Esc 随时紧急停止并释放按键</li>
@@ -371,6 +371,24 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <div class="multi-mouse reveal">
+          <div class="multi-mouse-copy">
+            <p class="eyebrow">2.2.0 · 多鼠标并发</p>
+            <h3>一只主鼠标，<br>外加 39 只虚拟子鼠标。</h3>
+            <p>电脑模式最多支持 40 路鼠标通道：1 个主鼠标驱动系统真实光标，最多 39 个虚拟子鼠标各有独立坐标、颜色与标签，可以同时移动、点击、拖动与滚动，让多个窗口里的操作真正并行。</p>
+            <ul class="check-list">
+              <li><span class="check" aria-hidden="true">✓</span><code class="inline-code">multi_mouse</code> 一次提交最多 40 个动作，并发执行 move / click / drag / scroll</li>
+              <li><span class="check" aria-hidden="true">✓</span><code class="inline-code">mouse_channels</code> 查看、配置（0–39 路）或重置全部通道，超过 40 路会被明确拒绝</li>
+              <li><span class="check" aria-hidden="true">✓</span>桌面透明点击穿透浮层与实时预览同步显示彩色子鼠标指针和标签</li>
+              <li><span class="check" aria-hidden="true">✓</span>子鼠标操作不会抢走主鼠标；取消任务时中断移动、释放按键并清空忙碌状态</li>
+            </ul>
+          </div>
+          <figure class="shot multi-mouse-shot">
+            <img src="assets/screenshots/multi-mouse.png" width="1180" height="820" alt="多鼠标并发运行截图：右下角浮层显示「主 1 + 子 4 / 40 路」，并在截图上叠加彩色的主鼠标与四个子鼠标指针和标签。" loading="lazy" decoding="async">
+            <figcaption>实时预览「主 1 + 子 4 / 40 路」：彩色子鼠标指针与标签叠加在截图上</figcaption>
+          </figure>
         </div>
       </div>
     </section>
@@ -444,19 +462,19 @@
           </div>
 
           <div class="spec-card">
-            <h3>VoiceChat 2.1.0</h3>
+            <h3>VoiceChat 2.2.0</h3>
             <dl class="spec-list">
               <div><dt>平台</dt><dd>Windows 10 / 11 x64</dd></div>
-              <div><dt>安装包</dt><dd>约 3.41 GiB<span>3,659,958,964 字节</span></dd></div>
+              <div><dt>安装包</dt><dd>约 3.41 GiB<span>3,659,031,146 字节</span></dd></div>
               <div><dt>安装后</dt><dd>约 4.1 GiB<span>建议预留 8 GB 磁盘空间</span></dd></div>
               <div><dt>许可</dt><dd>代码 MIT<span>Breeze TTS 2 权重为非商用许可</span></dd></div>
             </dl>
             <div class="sha-row">
               <div>
                 <span class="sha-label">安装包 SHA-256</span>
-                <code class="sha-value">E1F2341F52F285C3F6B2501B9467464E9FAC2F1BEE0164191459CB65867A2E31</code>
+                <code class="sha-value">9456F1C6D3989720B9A53F8FF0E6BC68F762620DA5CCFE16C2E819EE9E711B46</code>
               </div>
-              <button class="copy-btn" type="button" data-copy="E1F2341F52F285C3F6B2501B9467464E9FAC2F1BEE0164191459CB65867A2E31" aria-label="复制安装包 SHA-256">复制</button>
+              <button class="copy-btn" type="button" data-copy="9456F1C6D3989720B9A53F8FF0E6BC68F762620DA5CCFE16C2E819EE9E711B46" aria-label="复制安装包 SHA-256">复制</button>
             </div>
             <p class="spec-foot">安装包未做代码签名。首次运行若出现 SmartScreen 提示，选择「更多信息 → 仍要运行」即可。</p>
           </div>
@@ -520,7 +538,7 @@
           </details>
           <details class="faq-item">
             <summary>为什么 Releases 里的安装包分成两个分卷？</summary>
-            <p>GitHub Release 的单个附件上限是 2 GB，而 VoiceChat 2.1.0 的安装包约 3.41 GiB，因此发布为 <code class="inline-code">VoiceChat-Setup-2.1.0.exe.001</code> 与 <code class="inline-code">.002</code> 两个分卷。把两个分卷与 <code class="inline-code">Join-VoiceChat-Installer.ps1</code> 放在同一文件夹，执行 <code class="inline-code">powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1</code>，脚本会合并出完整安装包并校验 SHA-256。</p>
+            <p>GitHub Release 的单个附件上限是 2 GB，而 VoiceChat 2.2.0 的安装包约 3.41 GiB，因此发布为 <code class="inline-code">VoiceChat-Setup-2.2.0.exe.001</code> 与 <code class="inline-code">.002</code> 两个分卷。把两个分卷与 <code class="inline-code">Join-VoiceChat-Installer.ps1</code> 放在同一文件夹，执行 <code class="inline-code">powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1</code>，脚本会合并出完整安装包并校验 SHA-256。</p>
           </details>
           <details class="faq-item">
             <summary>没有独立显卡可以吗？</summary>
@@ -533,6 +551,10 @@
           <details class="faq-item">
             <summary>电脑模式安全吗？</summary>
             <p>开启前会弹出确认说明，任务运行时右下角实时显示截图与当前步骤，任何时刻都可以点「停止」、按 Esc 或按全局快捷键 Ctrl + Alt + Esc 立即中止。系统提示词要求模型对删除、发送消息、付款、修改账号密码等操作先征求你的确认。仍建议运行任务时留意屏幕，并在开启前关闭密码、验证码等敏感界面。</p>
+          </details>
+          <details class="faq-item">
+            <summary>多鼠标并发是什么？</summary>
+            <p>2.2.0 起，电脑模式最多支持 40 路鼠标通道：1 个主鼠标驱动系统真实光标，最多 39 个虚拟子鼠标拥有独立坐标、颜色和标签，可以并发执行移动、点击、拖动与滚动。子鼠标操作不会抢走主鼠标；桌面透明浮层和右下角实时预览会显示每只子鼠标的位置，取消任务时会中断所有通道并释放按键。电脑模式工具总数也由此增至 12 个，原有单鼠标工具保持兼容。</p>
           </details>
           <details class="faq-item">
             <summary>安装包提示「Windows 已保护你的电脑」怎么办？</summary>

@@ -939,6 +939,101 @@ async function main() {
       await page4.waitForSelector('.computer-banner', { state: 'detached', timeout: 3000 });
       assert.equal(await btn.getAttribute('aria-pressed'), 'false');
     });
+
+    await step('电脑模式多鼠标并发：4 路子鼠标同时移动、主鼠标 + 虚拟指针浮层与 40 路上限', async () => {
+      await page4.locator('.new-chat-btn').click();
+      await page4.waitForSelector('.empty-state', { timeout: 4000 });
+      const btn = page4.locator('.computer-btn');
+      await btn.click();
+      await page4.waitForSelector('.computer-dialog', { timeout: 4000 });
+      const dialogText = await page4.locator('.computer-dialog').innerText();
+      assert.match(dialogText, /40 路鼠标并发/);
+      assert.match(dialogText, /1 个主鼠标 \+ 39 个虚拟子鼠标/);
+      await page4.locator('.computer-dialog-confirm').click();
+      await page4.waitForSelector('.computer-dialog', { state: 'detached', timeout: 4000 });
+      await page4.waitForSelector('.computer-banner', { timeout: 3000 });
+
+      await sendText(page4, '多鼠标并发测试');
+      await page4.waitForSelector('.computer-dock', { timeout: 10000 });
+      await page4.waitForFunction(() => document.querySelectorAll('.computer-dock-mouse.sub').length === 4, null, { timeout: 10000 });
+      const dockText = await page4.locator('.computer-dock').innerText();
+      console.log('  multi-mouse dock:', JSON.stringify(dockText));
+      assert.match(dockText, /主 1 \+ 子 4/);
+      assert.match(dockText, /40 路/);
+      assert.equal(await page4.locator('.computer-dock-mouse.main').count(), 1);
+      const mouseLabels = await page4.locator('.computer-dock-mouse').allInnerTexts();
+      for (const label of ['主', '子1', '子2', '子3', '子4']) {
+        assert.ok(mouseLabels.includes(label), `missing ${label} in ${JSON.stringify(mouseLabels)}`);
+      }
+      await sleep(320);
+      await shot(page4, '23-multi-mouse.png');
+      let overlay = null;
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        overlay = await app4.evaluate(async ({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows().find((w) => {
+            try {
+              return w.webContents.getURL().includes('mouse-overlay.html');
+            } catch {
+              return false;
+            }
+          });
+          if (!win) return null;
+          try {
+            const info = await win.webContents.executeJavaScript(
+              '({ count: document.querySelectorAll(".ptr").length, labels: Array.from(document.querySelectorAll(".ptr .tag")).map((n) => n.textContent) })',
+            );
+            return {
+              ...info,
+              visible: win.isVisible(),
+              alwaysOnTop: win.isAlwaysOnTop(),
+              focusable: win.isFocusable(),
+              bounds: win.getBounds(),
+            };
+          } catch (err) {
+            return { error: String(err) };
+          }
+        });
+        if (overlay && overlay.count === 4) break;
+        await sleep(120);
+      }
+      console.log('  desktop mouse overlay:', JSON.stringify(overlay));
+      assert.ok(overlay, 'Electron mouse overlay window should exist');
+      assert.equal(overlay.error, undefined, `mouse overlay error: ${overlay.error}`);
+      assert.equal(overlay.count, 4);
+      assert.deepEqual(overlay.labels.slice().sort(), ['子1', '子2', '子3', '子4'].sort());
+      assert.equal(overlay.visible, true);
+      assert.equal(overlay.alwaysOnTop, true);
+      assert.equal(overlay.focusable, false);
+
+      await page4.waitForFunction(
+        () => {
+          const els = document.querySelectorAll('.msg-assistant .markdown-body');
+          const el = els[els.length - 1];
+          return (el?.textContent || '').includes('多鼠标并发完成');
+        },
+        null,
+        { timeout: 30000 },
+      );
+      await waitStreamDone(page4, 30000);
+      const last = page4.locator('.msg-assistant').last();
+      await last.locator('.computer-steps').waitFor({ timeout: 5000 });
+      const stepsText = await last.locator('.computer-steps').innerText();
+      console.log('  multi-mouse steps:', JSON.stringify(stepsText));
+      assert.match(stepsText, /多鼠标并发/);
+      assert.match(stepsText, /4 路/);
+      assert.match(stepsText, /查看鼠标通道/);
+      assert.equal(await last.locator('.computer-step.is-done').count(), 2);
+      assert.equal(await last.locator('.computer-step.is-error').count(), 0);
+      await page4.waitForSelector('.computer-dock', { state: 'detached', timeout: 5000 });
+
+      const stats = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+      const mmReq = [...stats.requests]
+        .reverse()
+        .find((r) => r.computer_prompt && r.tool_count === 0 && Array.isArray(r.tool_names) && r.tool_names.includes('multi_mouse'));
+      assert.ok(mmReq, 'multi_mouse tool schema should be sent to the model');
+      assert.ok(mmReq.tool_names.includes('mouse_channels'));
+      assert.equal(mmReq.tool_names.length, 12);
+    });
     assert.deepEqual(run4.pageErrors, [], `page errors in run 4: ${run4.pageErrors.join(' | ')}`);
   } catch (err) {
     try {

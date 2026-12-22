@@ -24,6 +24,7 @@ import type {
   ConfigResponse,
   Conversation,
   HealthResponse,
+  MouseChannelState,
   ModelPreset,
   SettingsTabType,
   ToastItem,
@@ -105,6 +106,32 @@ function sortConversations(list: Conversation[]): Conversation[] {
   return [...list].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+function parseMouseStates(raw: unknown): MouseChannelState[] {
+  if (!Array.isArray(raw)) return [];
+  const out: MouseChannelState[] = [];
+  for (const item of raw.slice(0, 40)) {
+    if (!item || typeof item !== 'object') continue;
+    const m = item as Record<string, unknown>;
+    const id = typeof m.id === 'string' ? m.id : '';
+    if (!id) continue;
+    const role = m.role === 'main' ? 'main' : 'sub';
+    out.push({
+      id,
+      index: Number(m.index) || 0,
+      role,
+      label: typeof m.label === 'string' && m.label ? m.label : role === 'main' ? '主鼠标' : id,
+      color: typeof m.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(m.color) ? m.color : role === 'main' ? '#111111' : '#2563eb',
+      x: Number.isFinite(Number(m.x)) ? Number(m.x) : 0,
+      y: Number.isFinite(Number(m.y)) ? Number(m.y) : 0,
+      busy: !!m.busy,
+      pressed: Array.isArray(m.pressed) ? m.pressed.map(String) : [],
+      lastAction: typeof m.lastAction === 'string' ? m.lastAction : undefined,
+      updatedAt: Number(m.updatedAt) || undefined,
+    });
+  }
+  return out;
+}
+
 export default function App() {
   // ------------------------------------------------------------ modal / boot state
   const [phase, setPhase] = useState<'booting' | 'ready' | 'error'>('booting');
@@ -180,6 +207,47 @@ export default function App() {
   const computerModeRef = useRef(false);
   const computerBusyRef = useRef(false);
   const abortComputerRef = useRef<() => void>(() => {});
+
+  // Mirror the computer-mode virtual mouse channels onto a transparent desktop overlay.
+  useEffect(() => {
+    const bridge = window.voiceChat;
+    if (!bridge?.updateMouseOverlay) return;
+    if (!computerPreview || !computerPreview.running) {
+      void bridge.updateMouseOverlay({ visible: false, mice: [] });
+      return;
+    }
+    const subs = (computerPreview.mice ?? []).filter((m) => m.role === 'sub');
+    if (!subs.length || !computerPreview.width || !computerPreview.height) {
+      void bridge.updateMouseOverlay({ visible: false, mice: [] });
+      return;
+    }
+    void bridge.updateMouseOverlay({
+      visible: true,
+      shotWidth: computerPreview.width,
+      shotHeight: computerPreview.height,
+      displayLeft: computerPreview.displayLeft ?? 0,
+      displayTop: computerPreview.displayTop ?? 0,
+      displayWidth: computerPreview.displayWidth ?? computerPreview.width,
+      displayHeight: computerPreview.displayHeight ?? computerPreview.height,
+      mice: subs.map((m) => ({
+        id: m.id,
+        role: m.role,
+        label: m.label.replace('子鼠标 ', '子'),
+        color: m.color,
+        x: m.x,
+        y: m.y,
+        busy: !!m.busy,
+        pressed: m.pressed ?? [],
+      })),
+    });
+  }, [computerPreview]);
+
+  useEffect(
+    () => () => {
+      void window.voiceChat?.updateMouseOverlay?.({ visible: false, mice: [] });
+    },
+    [],
+  );
 
   const config = configResp?.config ?? null;
   const activeConversation = activeId ? conversations.find((c) => c.id === activeId) ?? null : null;
@@ -970,17 +1038,32 @@ export default function App() {
       case 'computer_screenshot': {
         if (typeof msg.data_url !== 'string' || !msg.data_url) break;
         const caption = typeof msg.caption === 'string' ? msg.caption : '';
+        const shotW = Number(msg.width) || 0;
+        const shotH = Number(msg.height) || 0;
         setComputerPreview((prev) => ({
           requestId: s.requestId,
           msgId: s.msgId,
           dataUrl: msg.data_url as string,
-          width: Number(msg.width) || 0,
-          height: Number(msg.height) || 0,
+          width: shotW,
+          height: shotH,
           caption,
           lastTitle: prev && prev.requestId === s.requestId ? prev.lastTitle : '正在查看屏幕…',
           stepCount: prev && prev.requestId === s.requestId ? prev.stepCount : 0,
           running: true,
+          display: Number(msg.display) || 1,
+          displayLeft: Number(msg.display_left) || 0,
+          displayTop: Number(msg.display_top) || 0,
+          displayWidth: Number(msg.display_width) || shotW,
+          displayHeight: Number(msg.display_height) || shotH,
+          mice: Array.isArray(msg.mice) ? parseMouseStates(msg.mice) : prev && prev.requestId === s.requestId ? prev.mice : [],
         }));
+        break;
+      }
+      case 'mouse_state': {
+        const mice = parseMouseStates(msg.mice);
+        setComputerPreview((prev) =>
+          prev && prev.requestId === s.requestId && prev.running ? { ...prev, mice } : prev,
+        );
         break;
       }
       case 'computer_step': {

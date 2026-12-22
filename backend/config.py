@@ -20,7 +20,7 @@ from providers import (
     public_providers,
 )
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 
 DEFAULT_SYSTEM_PROMPT = (
     "你是一个温暖、自然、简洁的语音助手。请优先用口语化的方式直接回答，"

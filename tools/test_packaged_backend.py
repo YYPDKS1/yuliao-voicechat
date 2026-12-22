@@ -125,7 +125,7 @@ def main() -> int:
             return 1
         print("health ready:", json.dumps(health["engine"], ensure_ascii=False))
         print("backend version:", health.get("version"))
-        assert health.get("version") == "2.1.0", health
+        assert health.get("version") == "2.2.0", health
 
         r = httpx.put(
             f"{base}/api/config",
@@ -289,6 +289,55 @@ def main() -> int:
             assert shots[0].get("width") == 1600 and shots[0].get("height") == 900, (shots[0].get("width"), shots[0].get("height"))
             assert [s["step"]["tool"] for s in steps] == ["launch_app", "type_text"], steps
             assert events[-1].get("type") == "chat_done" and "电脑模式测试完成" in events[-1].get("content", ""), events[-1]
+
+            # Multi-mouse concurrency inside the frozen backend: 4 virtual sub
+            # mice move in parallel through multi_mouse, stream mouse_state
+            # events, and mouse_channels lists 5/40 lanes.
+            ws.send(
+                json.dumps(
+                    {
+                        "type": "chat",
+                        "request_id": "frozen-multimouse-1",
+                        "computer_use": True,
+                        "messages": [{"role": "user", "content": "多鼠标并发测试"}],
+                    }
+                )
+            )
+            events = []
+            while True:
+                ev = json.loads(ws.recv(timeout=90))
+                events.append(ev)
+                if ev.get("type") in ("chat_done", "chat_error", "chat_cancelled", "error"):
+                    break
+            kinds = [e.get("type") for e in events]
+            mouse_states = [e for e in events if e.get("type") == "mouse_state"]
+            shots = [e for e in events if e.get("type") == "computer_screenshot"]
+            steps = [e for e in events if e.get("type") == "computer_step" and e.get("step", {}).get("status") == "done"]
+            print(
+                "WS multi-mouse events:",
+                {k: kinds.count(k) for k in sorted(set(kinds))},
+                "steps:",
+                [(s["step"]["tool"], s["step"]["title"]) for s in steps],
+            )
+            assert any(e.get("type") == "computer_start" for e in events), kinds
+            assert len(mouse_states) >= 1, kinds
+            assert any(len(e.get("mice") or []) >= 5 for e in mouse_states), mouse_states[-1]
+            assert all(e.get("max") == 40 for e in mouse_states), mouse_states[-1]
+            assert [s["step"]["tool"] for s in steps] == ["multi_mouse", "mouse_channels"], steps
+            assert "多鼠标并发 4 路" in steps[0]["step"]["title"], steps[0]
+            assert "5/40" in steps[1]["step"]["title"], steps[1]
+            final_shot = shots[-1] if shots else {}
+            mouse_ids = [m.get("id") for m in (final_shot.get("mice") or [])]
+            assert mouse_ids == ["main", "sub-1", "sub-2", "sub-3", "sub-4"], mouse_ids
+            assert events[-1].get("type") == "chat_done" and "多鼠标并发完成" in events[-1].get("content", ""), events[-1]
+            stats = httpx.get(f"http://127.0.0.1:{MOCK_PORT}/stats", timeout=10).json()
+            mm_req = next(
+                r
+                for r in reversed(stats["requests"])
+                if r.get("computer_prompt") and r.get("tool_count") == 0 and "multi_mouse" in (r.get("tool_names") or [])
+            )
+            assert len(mm_req.get("tool_names") or []) == 12, mm_req.get("tool_names")
+            assert "mouse_channels" in mm_req["tool_names"] and "multi_mouse" in mm_req["tool_names"]
 
         print("FROZEN BACKEND TEST PASSED")
         return 0

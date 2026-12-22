@@ -1,12 +1,21 @@
 import asyncio
 import base64
 import json
+import threading
+import time
 from pathlib import Path
 
 import httpx
 from fastapi.testclient import TestClient
 
-from computer import COMPUTER_TOOLS, format_result_for_model, parse_tool_arguments
+from computer import (
+    COMPUTER_TOOLS,
+    MAX_MOUSE_CHANNELS,
+    WindowsComputer,
+    format_result_for_model,
+    normalize_mouse_id,
+    parse_tool_arguments,
+)
 from config import ConfigStore
 from llm import (
     DeepSeekClient,
@@ -277,7 +286,7 @@ def test_computer_agent_loop_end_to_end(tmp_path: Path):
     assert len(requests) == 3
     first = requests[0]
     assert first["model"] == "deepseek-flash"
-    assert len(first["tools"]) == len(COMPUTER_TOOLS) == 10
+    assert len(first["tools"]) == len(COMPUTER_TOOLS) == 12
     sys_prompt = first["messages"][0]["content"]
     assert "电脑模式" in sys_prompt
     assert "实时语音通话" not in sys_prompt
@@ -418,3 +427,286 @@ def test_computer_helpers():
     assert args is None and err
     out = format_result_for_model({"ok": True, "summary": "已点击", "message": ""})
     assert out.startswith("{") and "已点击" in out
+
+
+# ---------------------------------------------------------------------------
+# Multi-mouse (1 main + up to 39 sub-mice, 40 channels total)
+# ---------------------------------------------------------------------------
+class FakeWinComputer(WindowsComputer):
+    """WindowsComputer with faked Win32 mouse primitives for deterministic tests."""
+
+    def __init__(self):
+        super().__init__()
+        self._last_frame = {
+            "index": 1,
+            "left": 100,
+            "top": 50,
+            "phys_w": 2000,
+            "phys_h": 1000,
+            "shot_w": 1000,
+            "shot_h": 500,
+        }
+        self.os_cursor = (600, 300)
+        self.events = []
+        self._ev_lock = threading.Lock()
+
+    def _mouse_os_available(self):
+        return True
+
+    def _os_cursor_pos(self):
+        return self.os_cursor
+
+    def _os_set_cursor(self, px, py):
+        with self._ev_lock:
+            self.os_cursor = (int(px), int(py))
+            self.events.append(("move", int(px), int(py), time.perf_counter()))
+
+    def _os_mouse_event(self, flag, data=0):
+        with self._ev_lock:
+            self.events.append(("mouse", int(flag), int(data), time.perf_counter()))
+
+    def _frame_for_primary(self):
+        return dict(self._last_frame)
+
+    def _key_event(self, vk, up=False, extended=None):
+        return None
+
+
+def test_mouse_channel_ids_and_limit():
+    assert normalize_mouse_id(None) == "main"
+    assert normalize_mouse_id("main") == "main"
+    assert normalize_mouse_id("primary") == "main"
+    assert normalize_mouse_id(0) == "main"
+    assert normalize_mouse_id("sub-1") == "sub-1"
+    assert normalize_mouse_id("子鼠标 39") == "sub-39"
+    assert normalize_mouse_id(39) == "sub-39"
+    for bad in ("sub-40", "sub-0", 40, -1, "mouse-99", "foo"):
+        try:
+            normalize_mouse_id(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"expected ValueError for {bad!r}")
+
+
+def test_mouse_channels_configure_and_tools():
+    pc = FakeWinComputer()
+    initial = pc.execute("mouse_channels", {"action": "list"})
+    assert initial["ok"] and initial["total"] == 1 and initial["max"] == MAX_MOUSE_CHANNELS
+    assert initial["mice"][0]["id"] == "main" and initial["mice"][0]["role"] == "main"
+
+    configured = pc.execute("mouse_channels", {"action": "configure", "sub_count": 39})
+    assert configured["ok"] and configured["total"] == 40 and configured["subs"] == 39
+    assert len(configured["mice"]) == 40
+    assert configured["mice"][-1]["id"] == "sub-39" and configured["mice"][-1]["role"] == "sub"
+    assert configured["mice"][-1]["index"] == 39
+
+    too_many = pc.execute("mouse_channels", {"action": "configure", "sub_count": 40})
+    assert not too_many["ok"] and "0 到 39" in too_many["error"]
+
+    # 40 actions are allowed (main + 39 subs); a 41st is rejected before running.
+    actions_40 = [{"mouse": "main" if i == 0 else f"sub-{i}", "action": "move", "x": 100 + i, "y": 100, "duration_ms": 0} for i in range(40)]
+    res40 = pc.execute("multi_mouse", {"actions": actions_40})
+    assert res40["ok"] and len(res40["results"]) == 40, res40
+    res41 = pc.execute("multi_mouse", {"actions": actions_40 + [{"mouse": "sub-1", "action": "move", "x": 1, "y": 2}]})
+    assert not res41["ok"] and "最多并发 40 路" in res41["error"]
+
+    dup = pc.execute("multi_mouse", {"actions": [{"mouse": "sub-1", "action": "move", "x": 1, "y": 2}, {"mouse": "sub-1", "action": "move", "x": 3, "y": 4}]})
+    assert not dup["ok"] and "重复" in dup["error"]
+    assert not pc.execute("multi_mouse", {"actions": []})["ok"]
+    assert not pc.execute("multi_mouse", {"actions": [{"mouse": "sub-2", "action": "click", "y": 5}]})["ok"]
+
+    cleared = pc.execute("mouse_channels", {"action": "reset"})
+    assert cleared["ok"] and cleared["total"] == 1
+    assert len(pc.mouse_snapshot()) == 1
+    assert not pc.execute("mouse_channels", {"action": "bogus"})["ok"]
+
+
+def test_single_mouse_tool_sub_channel_restores_main_cursor():
+    pc = FakeWinComputer()
+    pc._sync_main_locked()
+    assert pc.mouse_snapshot()[0]["x"] == 250.0 and pc.mouse_snapshot()[0]["y"] == 125.0
+
+    clicked = pc.mouse_click(100, 200, mouse="sub-1")
+    assert clicked["ok"] and clicked["summary"].startswith("子鼠标 1 左键 (100,200)")
+    assert clicked["mouse"] == "sub-1"
+    assert pc.os_cursor == (600, 300), "sub-mouse must restore the physical cursor for the main mouse"
+    moves = [e for e in pc.events if e[0] == "move"]
+    assert any((e[1], e[2]) == (300, 450) for e in moves), "click should target physical (300,450)"
+    assert pc.mouse_snapshot()[0]["x"] == 250.0
+    sub = [m for m in pc.mouse_snapshot() if m["id"] == "sub-1"][0]
+    assert (sub["x"], sub["y"]) == (100.0, 200.0) and sub["label"] == "子鼠标 1" and sub["color"].startswith("#")
+
+    scrolled = pc.mouse_scroll("down", 2, x=50, y=80, mouse="sub-2")
+    assert scrolled["ok"] and scrolled["summary"].startswith("子鼠标 2 向下滚动 2 格")
+    assert pc.os_cursor == (600, 300)
+    dragged = pc.mouse_drag(10, 10, 30, 20, duration_ms=120, mouse="main")
+    assert dragged["ok"] and dragged["summary"].startswith("拖动")
+    assert pc.os_cursor == (160, 90), "main drag leaves the real cursor at the destination"
+
+    # Primary-only errors and legacy behaviour stay compatible.
+    assert not pc.mouse_click(10, 10, button="side")["ok"]
+    main_click = pc.mouse_click(20, 30)
+    assert main_click["ok"] and main_click["summary"] == "左键 (20,30)" and main_click["mouse"] == "main"
+
+
+def test_multi_mouse_40_lanes_run_concurrently_and_emit_state():
+    pc = FakeWinComputer()
+    payloads = []
+    pc.set_mouse_listener(payloads.append)
+    actions = []
+    targets = {}
+    for i in range(40):
+        mouse = "main" if i == 0 else f"sub-{i}"
+        x = 50 + (i % 10) * 80
+        y = 40 + (i // 10) * 100
+        targets[mouse] = (x, y)
+        actions.append({"mouse": mouse, "action": "move", "x": x, "y": y, "duration_ms": 260})
+    started = time.perf_counter()
+    res = pc.multi_mouse(actions)
+    elapsed = time.perf_counter() - started
+    assert res["ok"], res
+    assert res["channels_used"] == 40 and res["max_concurrency"] == 40, res
+    assert res["elapsed_ms"] < 1500 and elapsed < 2.0, f"40 lanes should overlap, took {elapsed:.2f}s"
+    assert len(res["results"]) == 40 and all(r["ok"] for r in res["results"])
+    mice = {m["id"]: m for m in res["mice"]}
+    assert len(mice) == 40 and mice["main"]["role"] == "main"
+    assert sum(1 for m in mice.values() if m["role"] == "sub") == 39
+    for mouse, (tx, ty) in targets.items():
+        assert (mice[mouse]["x"], mice[mouse]["y"]) == (float(tx), float(ty)), mouse
+    # Main lane move used the real cursor; sub-lane moves stayed virtual.
+    assert pc.os_cursor == (100 + targets["main"][0] * 2, 50 + targets["main"][1] * 2)
+    assert payloads, "mouse state listener should receive updates"
+    assert max(p["active"] for p in payloads) >= 2
+    assert payloads[-1]["configured"] == 40 and payloads[-1]["max"] == MAX_MOUSE_CHANNELS
+    # Tool result fed back to the model stays compact and includes channel results.
+    model_out = format_result_for_model(res)
+    parsed = json.loads(model_out)
+    assert parsed["ok"] and parsed["channels_used"] == 40 and len(parsed["results"]) == 40
+
+
+def test_multi_mouse_serializes_clicks_and_cancels_cleanly():
+    pc = FakeWinComputer()
+    pc._sync_main_locked()
+    res = pc.multi_mouse(
+        [
+            {"mouse": "sub-1", "action": "click", "x": 100, "y": 100, "duration_ms": 30},
+            {"mouse": "sub-2", "action": "click", "x": 200, "y": 100, "duration_ms": 30},
+        ]
+    )
+    assert res["ok"] and len(res["results"]) == 2, res
+    flags = [e[1] for e in pc.events if e[0] == "mouse"]
+    # Win32 mouse events must be serialized: each LEFTDOWN is followed by LEFTUP before the next down.
+    down_positions = [i for i, f in enumerate(flags) if f == 0x0002]
+    up_positions = [i for i, f in enumerate(flags) if f == 0x0004]
+    assert len(down_positions) == 2 and len(up_positions) == 2
+    assert down_positions[0] < up_positions[0] < down_positions[1] < up_positions[1]
+    assert pc.os_cursor == (600, 300)
+    assert pc.mouse_snapshot()[0]["x"] == 250.0
+
+    # Simulate an interrupt while 40 lanes are moving.
+    pc2 = FakeWinComputer()
+    actions = [{"mouse": "main" if i == 0 else f"sub-{i}", "action": "move", "x": 100 + i, "y": 100, "duration_ms": 1200} for i in range(10)]
+    box = {}
+
+    def run():
+        box["res"] = pc2.multi_mouse(actions)
+
+    th = threading.Thread(target=run)
+    th.start()
+    time.sleep(0.18)
+    pc2.release_all()
+    th.join(timeout=3.0)
+    assert not th.is_alive()
+    assert not box["res"]["ok"] and "results" in box["res"]
+    assert all(not r["ok"] for r in box["res"]["results"])
+    assert all(not m["busy"] and not m["pressed"] for m in pc2.mouse_snapshot())
+
+
+class MouseAwareFakeComputer(FakeComputer):
+    def __init__(self):
+        super().__init__()
+        self.listener = None
+        self.begun = 0
+
+    def begin_mouse_session(self):
+        self.begun += 1
+
+    def set_mouse_listener(self, cb):
+        self.listener = cb
+
+    def execute(self, name, args):
+        self.execute_calls.append((name, dict(args)))
+        if name == "multi_mouse":
+            if self.listener:
+                self.listener(
+                    {
+                        "mice": [
+                            {"id": "main", "index": 0, "role": "main", "label": "主鼠标", "color": "#111111", "x": 10, "y": 10},
+                            {"id": "sub-1", "index": 1, "role": "sub", "label": "子鼠标 1", "color": "#2563eb", "x": 20, "y": 30},
+                        ],
+                        "configured": 2,
+                        "max": 40,
+                        "active": 1,
+                    }
+                )
+            return {
+                "ok": True,
+                "summary": "多鼠标并发 2 路（成功 2 路，耗时 120ms）",
+                "message": "多鼠标并发完成",
+                "results": [{"ok": True, "mouse": "sub-1", "label": "子鼠标 1", "action": "move", "summary": "子鼠标 1移动到 (20,30)"}],
+                "channels_used": 2,
+                "max_concurrency": 2,
+                "elapsed_ms": 120,
+            }
+        if name == "type_text":
+            return {"ok": True, "summary": f"输入了 {len(args.get('text', ''))} 个字", "message": "ok"}
+        return {"ok": False, "error": f"unknown tool {name}"}
+
+
+def test_server_streams_mouse_state_for_multi_mouse(tmp_path: Path):
+    store = ConfigStore(tmp_path)
+    store.update({"api_key": "sk-test"})
+    fake = MouseAwareFakeComputer()
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if not body.get("stream"):
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
+        if body.get("tools"):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                args = json.dumps(
+                    {
+                        "actions": [
+                            {"mouse": "main", "action": "move", "x": 10, "y": 10, "duration_ms": 10},
+                            {"mouse": "sub-1", "action": "move", "x": 20, "y": 30, "duration_ms": 10},
+                        ]
+                    }
+                )
+                return httpx.Response(200, text=tool_call_sse("call_multi", "multi_mouse", args), headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, text=content_sse("多鼠标完成"), headers={"content-type": "text/event-stream"})
+
+    app, _, _ = make_computer_app(tmp_path, handler, computer=fake)
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws?token=secret") as ws:
+            ws.send_json({"type": "chat", "request_id": "mm1", "computer_use": True, "messages": [{"role": "user", "content": "多鼠标并发测试"}]})
+            events = []
+            while True:
+                ev = ws.receive_json()
+                events.append(ev)
+                if ev["type"] in ("chat_done", "chat_error"):
+                    break
+    assert fake.begun == 1
+    assert fake.listener is None, "listener must be detached after computer task ends"
+    mouse_states = [e for e in events if e["type"] == "mouse_state"]
+    assert mouse_states and mouse_states[0]["configured"] == 2 and mouse_states[0]["request_id"] == "mm1"
+    shot_events = [e for e in events if e["type"] == "computer_screenshot"]
+    assert shot_events and "mice" in shot_events[0] and shot_events[0]["mice"] == []
+    steps = [e["step"] for e in events if e["type"] == "computer_step"]
+    done_steps = [s for s in steps if s["status"] == "done"]
+    assert len(done_steps) == 1 and done_steps[0]["title"].startswith("多鼠标并发 2 路")
+    assert any(s["status"] == "running" and s["title"] == "多鼠标并发（2 路）" for s in steps)
+    assert any(e["type"] == "computer_end" and e["status"] == "done" for e in events)
+    assert any(e["type"] == "chat_done" for e in events)

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VoiceChat Mouse Overlay</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+        user-select: none;
+      }
+      #root {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+      .ptr {
+        --c: #2563eb;
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 0;
+        height: 0;
+        will-change: transform;
+        transition: transform 55ms linear;
+        pointer-events: none;
+      }
+      .ptr svg {
+        position: absolute;
+        left: -2px;
+        top: -2px;
+        width: 21px;
+        height: 24px;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
+        transform-origin: 3px 3px;
+        transition: transform 80ms ease;
+      }
+      .ptr .tag {
+        position: absolute;
+        left: 15px;
+        top: 17px;
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 2px 6px;
+        border-radius: 999px;
+        border: 1px solid var(--c);
+        background: rgba(17, 17, 17, 0.86);
+        color: #fff;
+        font: 600 11px/1.25 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+      }
+      .ptr.busy .tag {
+        background: var(--c);
+        border-color: rgba(255, 255, 255, 0.9);
+        color: #fff;
+      }
+      .ptr.pressed svg {
+        transform: scale(0.82);
+      }
+      .ptr.pressed .tag {
+        transform: translate(1px, 1px) scale(0.95);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      (function () {
+        const root = document.getElementById('root');
+        const nodes = new Map();
+        const ARROW =
+          '<svg viewBox="0 0 21 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+          '<path d="M2.2 2.2 L2.2 19.2 L6.8 14.9 L10.1 22.2 L13.1 20.8 L9.8 13.7 L16.6 13.7 Z" ' +
+          'fill="var(--c)" stroke="#ffffff" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+        function render(state) {
+          const mice = state && Array.isArray(state.mice) ? state.mice.slice(0, 39) : [];
+          const alive = new Set();
+          for (const m of mice) {
+            if (!m || !m.id) continue;
+            alive.add(m.id);
+            let node = nodes.get(m.id);
+            if (!node) {
+              node = document.createElement('div');
+              node.className = 'ptr';
+              node.innerHTML = ARROW + '<span class="tag"></span>';
+              root.appendChild(node);
+              nodes.set(m.id, node);
+            }
+            node.style.setProperty('--c', m.color || '#2563eb');
+            node.style.transform = 'translate3d(' + Number(m.x || 0) + 'px,' + Number(m.y || 0) + 'px,0)';
+            node.classList.toggle('busy', !!m.busy);
+            node.classList.toggle('pressed', Array.isArray(m.pressed) && m.pressed.length > 0);
+            const tag = node.querySelector('.tag');
+            if (tag) tag.textContent = m.label || m.id;
+          }
+          for (const [id, node] of Array.from(nodes.entries())) {
+            if (!alive.has(id)) {
+              node.remove();
+              nodes.delete(id);
+            }
+          }
+        }
+        if (window.mouseOverlay && typeof window.mouseOverlay.onState === 'function') {
+          window.mouseOverlay.onState(render);
+        }
+      })();
+    </script>
+  </body>
+</html>

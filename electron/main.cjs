@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, session, Menu, nativeTheme, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, session, Menu, nativeTheme, globalShortcut, screen } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -406,6 +406,7 @@ function createWindow() {
   mainWindow.on('leave-full-screen', sendMaximized);
 
   mainWindow.on('closed', () => {
+    destroyMouseOverlay();
     mainWindow = null;
   });
 
@@ -428,6 +429,184 @@ function createWindow() {
   } else {
     void mainWindow.loadFile(path.join(PROJECT_ROOT, 'dist-renderer', 'index.html'));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Multi-mouse desktop overlay (transparent, click-through, excluded from capture)
+// ---------------------------------------------------------------------------
+let mouseOverlayWindow = null;
+let mouseOverlayReady = false;
+let lastMouseOverlayState = null;
+
+function overlayUnionBounds() {
+  const displays = screen.getAllDisplays();
+  if (!displays.length) return { x: 0, y: 0, width: 1, height: 1 };
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const d of displays) {
+    const b = d.bounds;
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.width);
+    maxY = Math.max(maxY, b.y + b.height);
+  }
+  return { x: Math.round(minX), y: Math.round(minY), width: Math.max(1, Math.round(maxX - minX)), height: Math.max(1, Math.round(maxY - minY)) };
+}
+
+function destroyMouseOverlay() {
+  lastMouseOverlayState = null;
+  mouseOverlayReady = false;
+  if (mouseOverlayWindow && !mouseOverlayWindow.isDestroyed()) {
+    try {
+      mouseOverlayWindow.destroy();
+    } catch {
+      /* ignore */
+    }
+  }
+  mouseOverlayWindow = null;
+}
+
+function hideMouseOverlay() {
+  lastMouseOverlayState = null;
+  if (mouseOverlayWindow && !mouseOverlayWindow.isDestroyed()) {
+    try {
+      mouseOverlayWindow.webContents.send('overlay:state', { mice: [] });
+    } catch {
+      /* ignore */
+    }
+    try {
+      mouseOverlayWindow.hide();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function ensureMouseOverlay() {
+  if (mouseOverlayWindow && !mouseOverlayWindow.isDestroyed()) return mouseOverlayWindow;
+  const bounds = overlayUnionBounds();
+  const win = new BrowserWindow({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    show: false,
+    focusable: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    acceptFirstMouse: false,
+    enableLargerThanScreen: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'mouse-overlay-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  mouseOverlayReady = false;
+  win.setIgnoreMouseEvents(true);
+  win.setAlwaysOnTop(true, 'screen-saver');
+  try {
+    win.setFocusable(false);
+  } catch {
+    /* ignore */
+  }
+  try {
+    win.setContentProtection(true);
+  } catch {
+    /* ignore */
+  }
+  win.webContents.on('did-finish-load', () => {
+    mouseOverlayReady = true;
+    if (lastMouseOverlayState && mouseOverlayWindow && !mouseOverlayWindow.isDestroyed()) {
+      mouseOverlayWindow.webContents.send('overlay:state', lastMouseOverlayState);
+    }
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.on('closed', () => {
+    if (mouseOverlayWindow === win) {
+      mouseOverlayWindow = null;
+      mouseOverlayReady = false;
+    }
+  });
+  mouseOverlayWindow = win;
+  void win.loadFile(path.join(__dirname, 'mouse-overlay.html'));
+  return win;
+}
+
+function updateMouseOverlay(payload) {
+  if (!payload || !payload.visible || !Array.isArray(payload.mice) || payload.mice.length === 0) {
+    hideMouseOverlay();
+    return false;
+  }
+  const union = overlayUnionBounds();
+  const win = ensureMouseOverlay();
+  try {
+    win.setBounds(union);
+  } catch {
+    /* ignore */
+  }
+  const shotW = Math.max(1, Number(payload.shotWidth) || 1);
+  const shotH = Math.max(1, Number(payload.shotHeight) || 1);
+  const dispLeft = Number(payload.displayLeft) || 0;
+  const dispTop = Number(payload.displayTop) || 0;
+  const dispW = Math.max(1, Number(payload.displayWidth) || shotW);
+  const dispH = Math.max(1, Number(payload.displayHeight) || shotH);
+  const mice = [];
+  for (const raw of payload.mice.slice(0, 39)) {
+    if (!raw || raw.role === 'main') continue;
+    const px = dispLeft + (Number(raw.x) / shotW) * dispW;
+    const py = dispTop + (Number(raw.y) / shotH) * dispH;
+    if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+    let dip = { x: px, y: py };
+    try {
+      if (typeof screen.screenToDipPoint === 'function') {
+        dip = screen.screenToDipPoint({ x: Math.round(px), y: Math.round(py) });
+      }
+    } catch {
+      /* ignore */
+    }
+    mice.push({
+      id: String(raw.id || 'sub'),
+      label: String(raw.label || '子鼠标'),
+      color: /^#[0-9a-fA-F]{3,8}$/.test(String(raw.color || '')) ? raw.color : '#2563eb',
+      x: Math.round((dip.x - union.x) * 10) / 10,
+      y: Math.round((dip.y - union.y) * 10) / 10,
+      busy: !!raw.busy,
+      pressed: Array.isArray(raw.pressed) ? raw.pressed.slice(0, 3).map(String) : [],
+    });
+  }
+  if (!mice.length) {
+    hideMouseOverlay();
+    return false;
+  }
+  lastMouseOverlayState = { mice };
+  if (mouseOverlayReady && !win.isDestroyed()) {
+    try {
+      win.webContents.send('overlay:state', lastMouseOverlayState);
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    if (!win.isVisible()) win.showInactive();
+    win.setAlwaysOnTop(true, 'screen-saver');
+  } catch {
+    /* ignore */
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -458,6 +637,8 @@ function registerIpc() {
   });
 
   ipcMain.handle('window:is-maximized', () => !!mainWindow?.isMaximized());
+
+  ipcMain.handle('mouse-overlay:update', (_event, payload) => updateMouseOverlay(payload));
 
   ipcMain.handle('shell:open-external', async (_event, url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
@@ -577,6 +758,7 @@ if (gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     quitting = true;
+    destroyMouseOverlay();
     stopBackend();
   });
 

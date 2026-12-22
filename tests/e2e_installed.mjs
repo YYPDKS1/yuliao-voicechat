@@ -327,6 +327,82 @@ async function main() {
     await page.waitForSelector('.computer-banner', { state: 'detached', timeout: 3000 });
   });
 
+  await step('安装版电脑模式多鼠标并发：4 路虚拟子鼠标、桌面浮层与 40 路上限', async () => {
+    await page.locator('.new-chat-btn').click();
+    await page.waitForSelector('.empty-state', { timeout: 5000 });
+    const btn = page.locator('.computer-btn');
+    await btn.click();
+    await page.waitForSelector('.computer-dialog', { timeout: 4000 });
+    assert.match(await page.locator('.computer-dialog').innerText(), /40 路鼠标并发/);
+    await page.locator('.computer-dialog-confirm').click();
+    await page.waitForSelector('.computer-dialog', { state: 'detached', timeout: 4000 });
+    await page.waitForSelector('.computer-banner', { timeout: 3000 });
+    await page.locator('.composer-input').fill('多鼠标并发测试');
+    await page.locator('.composer-input').press('Enter');
+    await page.waitForSelector('.computer-dock', { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('.computer-dock-mouse.sub').length === 4, null, { timeout: 15000 });
+    const dockText = await page.locator('.computer-dock').innerText();
+    console.log('  installed multi-mouse dock:', JSON.stringify(dockText));
+    assert.match(dockText, /主 1 \+ 子 4/);
+    assert.match(dockText, /40 路/);
+    assert.equal(await page.locator('.computer-dock-mouse.main').count(), 1);
+    await page.screenshot({ path: path.join(shotDir, 'installed-08-multi-mouse.png') });
+    console.log('  screenshot: installed-08-multi-mouse.png');
+    let overlay = null;
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      overlay = await app.evaluate(async ({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows().find((w) => {
+          try {
+            return w.webContents.getURL().includes('mouse-overlay.html');
+          } catch {
+            return false;
+          }
+        });
+        if (!win) return null;
+        try {
+          const info = await win.webContents.executeJavaScript(
+            '({ count: document.querySelectorAll(".ptr").length, labels: Array.from(document.querySelectorAll(".ptr .tag")).map((n) => n.textContent) })',
+          );
+          return { ...info, visible: win.isVisible(), alwaysOnTop: win.isAlwaysOnTop(), focusable: win.isFocusable() };
+        } catch (err) {
+          return { error: String(err) };
+        }
+      });
+      if (overlay && overlay.count === 4) break;
+      await sleep(120);
+    }
+    console.log('  installed desktop mouse overlay:', JSON.stringify(overlay));
+    assert.ok(overlay && !overlay.error, `mouse overlay missing: ${JSON.stringify(overlay)}`);
+    assert.equal(overlay.count, 4);
+    assert.deepEqual(overlay.labels.slice().sort(), ['子1', '子2', '子3', '子4'].sort());
+    assert.equal(overlay.visible, true);
+    assert.equal(overlay.alwaysOnTop, true);
+    assert.equal(overlay.focusable, false);
+
+    await page.waitForFunction(
+      () => {
+        const els = document.querySelectorAll('.msg-assistant .markdown-body');
+        const el = els[els.length - 1];
+        return (el?.textContent || '').includes('多鼠标并发完成');
+      },
+      null,
+      { timeout: 40000 },
+    );
+    await page.waitForFunction(() => !document.querySelector('.send-btn.stop-btn'), null, { timeout: 30000 });
+    const last = page.locator('.msg-assistant').last();
+    await last.locator('.computer-steps').waitFor({ timeout: 5000 });
+    const stepsText = await last.locator('.computer-steps').innerText();
+    console.log('  installed multi-mouse steps:', JSON.stringify(stepsText));
+    assert.match(stepsText, /多鼠标并发/);
+    assert.match(stepsText, /4 路/);
+    assert.match(stepsText, /查看鼠标通道/);
+    assert.equal(await last.locator('.computer-step.is-done').count(), 2);
+    assert.equal(await last.locator('.computer-step.is-error').count(), 0);
+    await page.waitForSelector('.computer-dock', { state: 'detached', timeout: 5000 });
+    await btn.click();
+    await page.waitForSelector('.computer-banner', { state: 'detached', timeout: 3000 });
+  });
+
   await step('安装版运行日志与资源校验', async () => {
     const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
     assert.ok(fs.existsSync(info.logPath), `missing log: ${info.logPath}`);
