@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import base64
 import binascii
+import copy
 import json
 import logging
 import multiprocessing
@@ -18,6 +19,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -34,6 +36,7 @@ from computer import (
 from config import APP_VERSION, ConfigError, ConfigStore, resolve_tts_instruction, resolve_tts_parts
 from engine import EngineError, SpeechEngine
 from llm import DeepSeekClient, LLMError, ensure_vision_cfg
+from providers import CUSTOM_PROVIDER_ID, normalize_protocol, provider_by_id
 
 logger = logging.getLogger("voicechat.server")
 
@@ -828,23 +831,162 @@ def create_app(
         return Response(content=wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     # ---------------------------------------------------------- connectivity
+    def _build_draft_cfg(payload: dict[str, Any] | None) -> dict[str, Any]:
+        """Merge an unsaved settings draft with the saved config.
+
+        The saved API key is only reused when the draft points at the exact
+        same provider/protocol/base URL, so a changed endpoint can never
+        exfiltrate the previously saved key.
+        """
+        saved = store.get()
+        cfg = copy.deepcopy(saved)
+        data = payload if isinstance(payload, dict) else {}
+
+        provider_patch = data.get("provider")
+        if isinstance(provider_patch, str) and provider_patch.strip():
+            prov = provider_by_id(provider_patch)
+            if prov is not None:
+                cfg["provider"] = prov["id"]
+                if "base_url" not in data and prov.get("base_url"):
+                    cfg["base_url"] = str(prov["base_url"])
+                cfg["protocol"] = str(prov["protocol"])
+
+        protocol_patch = normalize_protocol(data.get("protocol"))
+        if protocol_patch:
+            cfg["protocol"] = protocol_patch
+
+        prov = provider_by_id(cfg.get("provider"))
+        if cfg.get("provider") == CUSTOM_PROVIDER_ID:
+            cfg["protocol"] = normalize_protocol(cfg.get("protocol")) or "openai"
+        elif prov is not None:
+            cfg["protocol"] = str(prov["protocol"])
+
+        if isinstance(data.get("base_url"), str) and data["base_url"].strip():
+            cfg["base_url"] = data["base_url"].strip().rstrip("/")
+        if isinstance(data.get("model"), str) and data["model"].strip():
+            cfg["model"] = data["model"].strip()[:100]
+        if isinstance(data.get("reasoning_effort"), str) and data["reasoning_effort"].strip():
+            effort = data["reasoning_effort"].strip()
+            if effort in ("high", "max"):
+                cfg["reasoning_effort"] = effort
+        if "thinking" in data:
+            cfg["thinking"] = bool(data["thinking"])
+        if "temperature" in data:
+            try:
+                cfg["temperature"] = max(0.0, min(2.0, float(data["temperature"])))
+            except (TypeError, ValueError):
+                pass
+
+        draft_key = data.get("api_key")
+        if isinstance(draft_key, str) and draft_key.strip():
+            cfg["api_key"] = draft_key.strip()
+        else:
+            saved_identity = (
+                str(saved.get("provider") or ""),
+                str(saved.get("base_url") or "").rstrip("/"),
+                str(saved.get("protocol") or ""),
+            )
+            draft_identity = (
+                str(cfg.get("provider") or ""),
+                str(cfg.get("base_url") or "").rstrip("/"),
+                str(cfg.get("protocol") or ""),
+            )
+            if draft_identity != saved_identity:
+                cfg["api_key"] = ""
+        return cfg
+
+    def _draft_url_error(cfg: dict[str, Any]) -> str | None:
+        parsed = urlparse(str(cfg.get("base_url") or ""))
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return "请先填写有效的 API Base URL（需以 http:// 或 https:// 开头）。"
+        return None
+
     @app.post("/api/test/deepseek")
-    async def api_test_deepseek(payload: dict[str, Any] | None = Body(default=None)):
-        cfg = store.get()
-        if isinstance(payload, dict):
-            for key in ("base_url", "model", "reasoning_effort"):
-                val = payload.get(key)
-                if isinstance(val, str) and val.strip():
-                    cfg[key] = val.strip().rstrip("/") if key == "base_url" else val.strip()
-            if "thinking" in payload:
-                cfg["thinking"] = bool(payload["thinking"])
-            if isinstance(payload.get("api_key"), str) and payload["api_key"].strip():
-                cfg["api_key"] = payload["api_key"].strip()
+    @app.post("/api/test/connection")
+    async def api_test_connection(payload: dict[str, Any] | None = Body(default=None)):
+        cfg = _build_draft_cfg(payload)
+        url_err = _draft_url_error(cfg)
+        if url_err:
+            return {"ok": False, "message": url_err, "code": "invalid_url"}
         try:
             model = await llm.test_connection(cfg)
-            return {"ok": True, "message": f"连接成功 · {model}", "model": model}
+            return {
+                "ok": True,
+                "message": f"连接成功 · {model}",
+                "model": model,
+                "provider": cfg.get("provider"),
+            }
         except LLMError as exc:
             return {"ok": False, "message": exc.message, "code": exc.code}
+
+    async def _list_models(payload: dict[str, Any] | None) -> dict[str, Any]:
+        cfg = _build_draft_cfg(payload)
+        url_err = _draft_url_error(cfg)
+        if url_err:
+            return {"ok": False, "models": [], "source": "none", "count": 0, "message": url_err, "code": "invalid_url"}
+        prov = provider_by_id(cfg.get("provider"))
+        defaults = [
+            {"id": str(m), "name": str(m)}
+            for m in ((prov or {}).get("default_models") or [])
+            if isinstance(m, str) and m.strip()
+        ]
+        t0 = time.perf_counter()
+
+        def elapsed() -> int:
+            return int(round((time.perf_counter() - t0) * 1000))
+
+        try:
+            models = await llm.fetch_models(cfg)
+            # Put the currently selected model first when it exists so the
+            # dropdown opens on a familiar entry.
+            current = str(cfg.get("model") or "")
+            models.sort(key=lambda m: (0 if m.get("id") == current else 1, m.get("id", "").lower()))
+            return {
+                "ok": True,
+                "models": models,
+                "source": "api",
+                "count": len(models),
+                "elapsed_ms": elapsed(),
+            }
+        except LLMError as exc:
+            if defaults:
+                return {
+                    "ok": False,
+                    "models": defaults,
+                    "source": "fallback",
+                    "count": len(defaults),
+                    "message": f"{exc.message} 已列出常用模型，可直接选择或手动填写。",
+                    "code": exc.code,
+                    "elapsed_ms": elapsed(),
+                }
+            return {
+                "ok": False,
+                "models": [],
+                "source": "none",
+                "count": 0,
+                "message": exc.message,
+                "code": exc.code,
+                "elapsed_ms": elapsed(),
+            }
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.exception("Unexpected model list error")
+            return {
+                "ok": False,
+                "models": defaults,
+                "source": "fallback" if defaults else "none",
+                "count": len(defaults),
+                "message": f"获取模型列表失败：{exc}",
+                "code": "internal_error",
+                "elapsed_ms": elapsed(),
+            }
+
+    @app.post("/api/models")
+    async def api_models(payload: dict[str, Any] | None = Body(default=None)):
+        return await _list_models(payload)
+
+    @app.get("/api/models")
+    async def api_models_saved():
+        return await _list_models(None)
 
     # ------------------------------------------------------------ WebSocket
     @app.websocket("/ws")

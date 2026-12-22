@@ -117,6 +117,8 @@ async function main() {
     JSON.stringify(
       {
         api_key: 'sk-installed-test-key-4321',
+        provider: 'deepseek',
+        protocol: 'openai',
         base_url: `http://127.0.0.1:${mockPort}`,
         model: 'deepseek-flash',
         thinking: false,

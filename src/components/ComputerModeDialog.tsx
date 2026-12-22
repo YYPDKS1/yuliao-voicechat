@@ -3,11 +3,12 @@ import { Eye, Monitor, MousePointerClick, ShieldAlert, Square } from 'lucide-rea
 
 interface ComputerModeDialogProps {
   open: boolean;
+  aiName?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
-export function ComputerModeDialog({ open, onCancel, onConfirm }: ComputerModeDialogProps) {
+export function ComputerModeDialog({ open, aiName = 'AI', onCancel, onConfirm }: ComputerModeDialogProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -36,7 +37,7 @@ export function ComputerModeDialog({ open, onCancel, onConfirm }: ComputerModeDi
           </div>
           <div>
             <h2>开启电脑模式？</h2>
-            <p>开启后，DeepSeek 可以看见你的屏幕，并通过鼠标和键盘帮你完成任务。</p>
+            <p>开启后，{aiName} 可以看见你的屏幕，并通过鼠标和键盘帮你完成任务。</p>
           </div>
         </div>
 
@@ -45,7 +46,7 @@ export function ComputerModeDialog({ open, onCancel, onConfirm }: ComputerModeDi
             <Eye size={17} strokeWidth={1.8} />
             <div>
               <strong>看屏幕</strong>
-              <span>操作前后会截取当前显示器的画面并发送给 DeepSeek，用来辨认界面和确认结果。</span>
+              <span>操作前后会截取当前显示器的画面并发送给 {aiName}，用来辨认界面和确认结果。</span>
             </div>
           </li>
           <li>

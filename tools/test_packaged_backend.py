@@ -125,14 +125,17 @@ def main() -> int:
             return 1
         print("health ready:", json.dumps(health["engine"], ensure_ascii=False))
         print("backend version:", health.get("version"))
-        assert health.get("version") == "2.0.1", health
+        assert health.get("version") == "2.1.0", health
 
         r = httpx.put(
             f"{base}/api/config",
             headers=headers,
             json={
                 "api_key": "sk-frozen-test",
+                "provider": "deepseek",
+                "protocol": "openai",
                 "base_url": f"http://127.0.0.1:{MOCK_PORT}",
+                "model": "deepseek-flash",
                 "auto_speak": False,
                 "auto_send": True,
                 "auto_stop": True,
@@ -140,7 +143,33 @@ def main() -> int:
             timeout=10,
         )
         r.raise_for_status()
-        print("config saved; model =", r.json()["config"]["model"])
+        cfg_payload = r.json()
+        print("config saved; model =", cfg_payload["config"]["model"])
+        providers = cfg_payload.get("api_providers") or []
+        assert len(providers) >= 20 and any(p.get("id") == "custom" for p in providers), len(providers)
+
+        r = httpx.post(
+            f"{base}/api/models",
+            headers=headers,
+            json={"provider": "custom", "protocol": "openai", "base_url": f"http://127.0.0.1:{MOCK_PORT}"},
+            timeout=15,
+        )
+        r.raise_for_status()
+        model_list = r.json()
+        model_ids = [m.get("id") for m in model_list.get("models", [])]
+        print("frozen /api/models:", model_list.get("source"), model_ids)
+        assert model_list.get("ok") and "mock-chat-extra" in model_ids, model_list
+
+        r = httpx.post(
+            f"{base}/api/test/connection",
+            headers=headers,
+            json={"provider": "custom", "protocol": "openai", "base_url": f"http://127.0.0.1:{MOCK_PORT}", "model": "mock-chat-extra"},
+            timeout=15,
+        )
+        r.raise_for_status()
+        conn = r.json()
+        print("frozen /api/test/connection:", conn)
+        assert conn.get("ok") and conn.get("model") == "mock-chat-extra", conn
 
         wav_bytes = (ROOT / "backend" / "models" / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17" / "test_wavs" / "zh.wav").read_bytes()
         t0 = time.time()

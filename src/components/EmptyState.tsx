@@ -2,7 +2,9 @@ import { AlertCircle, ArrowUpRight, KeyRound, Languages, Lightbulb, PenLine, Pho
 import { Logo } from './Logo';
 
 interface EmptyStateProps {
-  hasApiKey: boolean;
+  apiReady: boolean;
+  requiresApiKey: boolean;
+  providerName?: string;
   engineReady: boolean;
   engineNotice?: string | null;
   onOpenApiSettings: () => void;
@@ -45,7 +47,9 @@ const SUGGESTIONS: Array<{
 ];
 
 export function EmptyState({
-  hasApiKey,
+  apiReady,
+  requiresApiKey,
+  providerName = 'AI',
   engineReady,
   engineNotice,
   onOpenApiSettings,
@@ -58,16 +62,16 @@ export function EmptyState({
         <div className="empty-hero">
           <Logo size={44} />
           <h1>有什么可以帮你？</h1>
-          <p>和 DeepSeek 对话；开启电脑模式后，它还能看屏幕并操作电脑。语音识别与朗读全部在本机离线完成。</p>
+          <p>和 {providerName} 对话；开启电脑模式后，它还能看屏幕并操作电脑。语音识别与朗读全部在本机离线完成。</p>
         </div>
 
-        {!hasApiKey && (
+        {requiresApiKey && !apiReady && (
           <div className="notice-card notice-key">
             <div className="notice-icon">
               <KeyRound size={18} strokeWidth={1.8} />
             </div>
             <div className="notice-content">
-              <strong>还差一步：配置 DeepSeek API Key</strong>
+              <strong>还差一步：配置 {providerName} API Key</strong>
               <span>填写你自己的 API Key 后即可开始对话，Key 只保存在本机。</span>
             </div>
             <button type="button" className="btn btn-primary btn-small" onClick={onOpenApiSettings}>
@@ -98,7 +102,7 @@ export function EmptyState({
                 type="button"
                 className="suggestion-card"
                 onClick={() => {
-                  if (s.isCall && engineReady && hasApiKey) onStartCall();
+                  if (s.isCall && engineReady && apiReady) onStartCall();
                   else onPickSuggestion(s.prompt);
                 }}
               >

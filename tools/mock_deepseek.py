@@ -199,6 +199,18 @@ async def health():
     return {"ok": True}
 
 
+@app.get("/models")
+async def models():
+    return {
+        "object": "list",
+        "data": [
+            {"id": "deepseek-flash", "object": "model", "owned_by": "mock"},
+            {"id": "deepseek-v4-pro", "object": "model", "owned_by": "mock"},
+            {"id": "mock-chat-extra", "object": "model", "owned_by": "mock"},
+        ],
+    }
+
+
 @app.get("/stats")
 async def stats():
     return {"ok": True, "requests": STATE["requests"]}

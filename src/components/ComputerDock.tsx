@@ -3,16 +3,17 @@ import type { ComputerPreview } from '../types';
 
 interface ComputerDockProps {
   preview: ComputerPreview;
+  aiName?: string;
   onStop: () => void;
 }
 
-export function ComputerDock({ preview, onStop }: ComputerDockProps) {
+export function ComputerDock({ preview, aiName = 'AI', onStop }: ComputerDockProps) {
   return (
-    <aside className="computer-dock" role="status" aria-live="polite" aria-label="DeepSeek 正在操作电脑">
+    <aside className="computer-dock" role="status" aria-live="polite" aria-label={`${aiName} 正在操作电脑`}>
       <div className="computer-dock-head">
         <span className="computer-dock-live">
           <span className="computer-dock-dot" aria-hidden="true" />
-          DeepSeek 正在操作电脑
+          {aiName} 正在操作电脑
         </span>
         <span className="computer-dock-steps">
           {preview.stepCount > 0 ? `第 ${preview.stepCount} 步` : '看屏幕'}

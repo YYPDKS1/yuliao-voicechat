@@ -16,6 +16,7 @@ import { useRecorder } from './hooks/useRecorder';
 import { useCallAudio } from './hooks/useCallAudio';
 import { useSpeech } from './hooks/useSpeech';
 import type {
+  ApiProvider,
   BackendConfig,
   ChatMessage,
   ComputerPreview,
@@ -44,7 +45,39 @@ import { ComputerModeDialog } from './components/ComputerModeDialog';
 import { ComputerDock } from './components/ComputerDock';
 import { Logo } from './components/Logo';
 
-function modelSupportsVision(model: string, thinking: boolean, presets?: ModelPreset[]): boolean {
+function providerForConfig(cfg: BackendConfig | null | undefined, providers?: ApiProvider[]): ApiProvider | undefined {
+  if (!cfg) return undefined;
+  return providers?.find((p) => p.id === (cfg.provider || 'deepseek'));
+}
+
+function providerShortName(cfg: BackendConfig | null | undefined, providers?: ApiProvider[]): string {
+  const provider = providerForConfig(cfg, providers);
+  if (provider) {
+    if (provider.id === 'custom') return '自定义 API';
+    return provider.name.split('（')[0].trim();
+  }
+  if (!cfg || cfg.provider === 'deepseek') return 'DeepSeek';
+  if (cfg.provider === 'custom') return '自定义 API';
+  return 'AI 服务';
+}
+
+function isApiReady(cfg: BackendConfig | null | undefined, providers?: ApiProvider[]): boolean {
+  if (!cfg) return false;
+  if (cfg.has_api_key) return true;
+  const provider = providerForConfig(cfg, providers);
+  if (provider) return !provider.key_required;
+  return false;
+}
+
+function modelSupportsVision(
+  model: string,
+  thinking: boolean,
+  presets?: ModelPreset[],
+  provider = 'deepseek',
+  protocol = 'openai',
+): boolean {
+  if (protocol === 'anthropic') return true;
+  if (provider !== 'deepseek') return true;
   const preset = presets?.find((p) => p.model === model && p.thinking === thinking);
   if (preset?.vision !== undefined) return preset.vision;
   if (/deepseek/i.test(model)) return /flash|vision|vl/i.test(model);
@@ -531,7 +564,7 @@ export default function App() {
     if (callPhaseRef.current !== 'off') return;
     const cfg = configRef.current;
     if (!cfg) return;
-    if (!cfg.has_api_key) {
+    if (!isApiReady(cfg, configResp?.api_providers)) {
       setKeyError(null);
       setKeyDialogOpen(true);
       return;
@@ -724,9 +757,9 @@ export default function App() {
     }
     const cfg = configRef.current;
     if (!cfg) return false;
-    if (!cfg.has_api_key) {
+    if (!isApiReady(cfg, configResp?.api_providers)) {
       if (fromCall) return false;
-      showToast('请先配置 DeepSeek API Key。', { tone: 'error' });
+      showToast(`请先配置 ${providerShortName(cfg, configResp?.api_providers)} API Key。`, { tone: 'error' });
       setKeyError(null);
       setKeyDialogOpen(true);
       return false;
@@ -822,8 +855,8 @@ export default function App() {
     }
     const cfg = configRef.current;
     if (!cfg) return;
-    if (!cfg.has_api_key) {
-      showToast('请先配置 DeepSeek API Key。', { tone: 'error' });
+    if (!isApiReady(cfg, configResp?.api_providers)) {
+      showToast(`请先配置 ${providerShortName(cfg, configResp?.api_providers)} API Key。`, { tone: 'error' });
       setKeyError(null);
       setKeyDialogOpen(true);
       return;
@@ -1304,7 +1337,7 @@ export default function App() {
     if (!cfg) return;
     let switched = false;
     const presets = configResp?.model_presets;
-    if (!modelSupportsVision(cfg.model, cfg.thinking, presets)) {
+    if (!modelSupportsVision(cfg.model, cfg.thinking, presets, cfg.provider || 'deepseek', cfg.protocol || 'openai')) {
       const flashPreset =
         presets?.find((p) => p.id === 'flash') || presets?.find((p) => p.vision === true);
       if (flashPreset) {
@@ -1410,7 +1443,7 @@ export default function App() {
   function handlePickSuggestion(text: string) {
     const cfg = configRef.current;
     if (!cfg) return;
-    if (!cfg.has_api_key) {
+    if (!isApiReady(cfg, configResp?.api_providers)) {
       setKeyError(null);
       setKeyDialogOpen(true);
       return;
@@ -1425,7 +1458,7 @@ export default function App() {
       const resp = await backend.updateConfig({ api_key: apiKey });
       applyConfigResponse(resp);
       setKeyDialogOpen(false);
-      showToast('DeepSeek API Key 已保存');
+      showToast(`${providerShortName(resp.config, resp.api_providers)} API Key 已保存`);
       window.setTimeout(() => inputRef.current?.focus(), 80);
     } catch (err) {
       setKeyError((err as Error)?.message || '保存失败，请检查 Key 后重试。');
@@ -1476,7 +1509,9 @@ export default function App() {
           healthRef.current = h;
           setHealth(h);
         });
-        if (!cfg.config.has_api_key && !keyPromptShownRef.current) {
+        const providerMeta = providerForConfig(cfg.config, cfg.api_providers);
+        const needsKey = providerMeta ? providerMeta.key_required : true;
+        if (needsKey && !cfg.config.has_api_key && !keyPromptShownRef.current) {
           keyPromptShownRef.current = true;
           setKeyError(null);
           setKeyDialogOpen(true);
@@ -1514,7 +1549,7 @@ export default function App() {
   // Switching to a non-vision model automatically turns computer mode off.
   useEffect(() => {
     if (!computerMode || !config) return;
-    if (!modelSupportsVision(config.model, config.thinking, configResp?.model_presets)) {
+    if (!modelSupportsVision(config.model, config.thinking, configResp?.model_presets, config.provider || 'deepseek', config.protocol || 'openai')) {
       setComputerMode(false);
       computerModeRef.current = false;
       showToast('当前模型不支持看图，已自动关闭电脑模式', { tone: 'error', duration: 4200 });
@@ -1566,9 +1601,17 @@ export default function App() {
   }
   const engineNotice = engineStatus === 'error' ? engineMessage : null;
   const engineErrors = health?.engine?.errors || {};
+  const currentApiProvider = providerForConfig(config, configResp?.api_providers);
+  const aiName = providerShortName(config, configResp?.api_providers);
+  const apiReady = isApiReady(config, configResp?.api_providers);
+  const apiRequiresKey = currentApiProvider ? currentApiProvider.key_required : true;
   const callModelLabel =
     configResp?.model_presets.find((p) => p.model === config?.model && p.thinking === config?.thinking)?.label ||
-    (config?.thinking ? 'DeepSeek · 思考' : 'DeepSeek');
+    (config?.provider && config.provider !== 'deepseek'
+      ? `${aiName}${config.thinking ? ' · ' + config.model : ''}`
+      : config?.thinking
+        ? 'DeepSeek · 思考'
+        : 'DeepSeek');
   const callStyleName =
     config?.voice_style && config.voice_style !== 'natural'
       ? configResp?.voice_styles?.find((s) => s.id === config.voice_style)?.name || ''
@@ -1673,6 +1716,7 @@ export default function App() {
               <ModelMenu
                 config={configResp.config}
                 presets={configResp.model_presets}
+                providerName={aiName}
                 onSelectPreset={(p) => void handleSelectPreset(p)}
                 onOpenModelSettings={() => openSettings('api')}
               />
@@ -1696,7 +1740,9 @@ export default function App() {
           {messages.length === 0 ? (
             <div className="chat-scroll chat-scroll-empty">
               <EmptyState
-                hasApiKey={!!config?.has_api_key}
+                apiReady={apiReady}
+                requiresApiKey={apiRequiresKey}
+                providerName={aiName}
                 engineReady={health?.engine?.asr === 'ready'}
                 engineNotice={engineNotice}
                 onOpenApiSettings={() => openSettings('api')}
@@ -1741,15 +1787,17 @@ export default function App() {
           onFinishRecording={handleFinishRecording}
           onCancelRecording={handleCancelRecording}
           inputRef={inputRef}
+          aiName={aiName}
         />
       </div>
 
       {callPhase === 'off' && computerPreview?.running && stream?.msgId === computerPreview.msgId && (
-        <ComputerDock preview={computerPreview} onStop={stopGenerating} />
+        <ComputerDock preview={computerPreview} aiName={aiName} onStop={stopGenerating} />
       )}
 
       <ComputerModeDialog
         open={computerDialogOpen}
+        aiName={aiName}
         onCancel={() => setComputerDialogOpen(false)}
         onConfirm={() => void enableComputerMode()}
       />
@@ -1759,6 +1807,9 @@ export default function App() {
         saving={keySaving}
         hint={config?.has_api_key ? config.api_key_hint : undefined}
         error={keyError}
+        providerName={aiName}
+        keyUrl={currentApiProvider?.api_key_url || ''}
+        placeholder={currentApiProvider?.key_placeholder || 'sk-...'}
         onSave={(key) => void handleSaveKey(key)}
         onClose={() => {
           if (!keySaving) setKeyDialogOpen(false);
@@ -1774,6 +1825,7 @@ export default function App() {
           voices={configResp.voices}
           voiceStyles={configResp.voice_styles || []}
           presets={configResp.model_presets}
+          apiProviders={configResp.api_providers || []}
           defaultSystemPrompt={configResp.default_system_prompt}
           backendInfo={backend.info}
           appVersion={configResp.version || backend.info?.appVersion || '1.0.0'}

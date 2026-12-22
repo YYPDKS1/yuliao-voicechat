@@ -22,9 +22,11 @@ interface ComposerProps {
   onCancelRecording: () => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   placeholder?: string;
+  aiName?: string;
 }
 
 export function Composer({
+  aiName = 'AI',
   value,
   onChange,
   onSend,
@@ -78,7 +80,7 @@ export function Composer({
             {computerMode && (
               <div className="computer-banner" role="status">
                 <span className="computer-banner-dot" aria-hidden="true" />
-                <span className="computer-banner-text">电脑模式已开启：DeepSeek 会查看屏幕并操作鼠标键盘</span>
+                <span className="computer-banner-text">电脑模式已开启：{aiName} 会查看屏幕并操作鼠标键盘</span>
                 <span className="computer-banner-kbd">Ctrl+Alt+Esc 紧急停止</span>
               </div>
             )}
@@ -121,8 +123,8 @@ export function Composer({
                   className={`tool-btn computer-btn ${computerMode ? 'tool-toggle-on computer-on' : ''}`}
                   title={
                     computerMode
-                      ? '电脑模式已开启：DeepSeek 可以查看屏幕并操作鼠标键盘，点击关闭'
-                      : '开启电脑模式：让 DeepSeek 看屏幕并操作电脑完成任务'
+                      ? `电脑模式已开启：${aiName} 可以查看屏幕并操作鼠标键盘，点击关闭`
+                      : `开启电脑模式：让 ${aiName} 看屏幕并操作电脑完成任务`
                   }
                   aria-label="切换电脑模式"
                   aria-pressed={computerMode}
@@ -179,7 +181,7 @@ export function Composer({
         <span>Enter 发送 · Shift + Enter 换行</span>
         <span className="hint-sep">·</span>
         {computerMode ? (
-          <span className="composer-hint-computer">屏幕截图会发送给 DeepSeek · Ctrl+Alt+Esc 紧急停止</span>
+          <span className="composer-hint-computer">屏幕截图会发送给 {aiName} · Ctrl+Alt+Esc 紧急停止</span>
         ) : (
           <span>语音识别与朗读均在本机离线完成</span>
         )}

@@ -1,24 +1,37 @@
-"""DeepSeek (OpenAI-compatible) streaming chat client with vision + tools."""
+"""Multi-provider streaming LLM client (OpenAI-compatible + Anthropic Messages)."""
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Any, AsyncIterator
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+
+from providers import (
+    ANTHROPIC_NATIVE,
+    OPENAI_COMPATIBLE,
+    provider_key_required,
+    provider_label,
+    provider_protocol,
+)
 
 logger = logging.getLogger("voicechat.llm")
 
 DEFAULT_MODEL = "deepseek-flash"
-# Models that can take both image blocks and tool calls on the official API.
+USER_AGENT = "VoiceChat/2.1"
+ANTHROPIC_VERSION = "2023-06-01"
+
+# Models that can take both image blocks and tool calls on the official DeepSeek API.
 _VISION_FLASH_MODELS = {
     "deepseek-flash",
     "deepseek-v4-flash",
     "deepseek-v4-flash-vision-exp",
 }
-# Models on the official API that are known NOT to accept images / computer use.
+# Models on the official DeepSeek API that are known NOT to accept images / computer use.
 _NO_VISION_MODELS = {
     "deepseek-v4-pro",
     "deepseek-chat",
@@ -34,17 +47,35 @@ class LLMError(RuntimeError):
         self.status = status
 
 
+def _short_label(cfg: dict[str, Any]) -> str:
+    label = provider_label(cfg)
+    if label == "自定义 API":
+        return "自定义接口"
+    return label.split("（")[0].strip() or "API"
+
+
 def is_deepseek_endpoint(cfg: dict[str, Any]) -> bool:
+    """Whether DeepSeek-specific request fields should be used."""
+    if provider_protocol(cfg) != OPENAI_COMPATIBLE:
+        return False
+    provider = str(cfg.get("provider") or "").strip().lower()
     base = str(cfg.get("base_url", "")).lower()
     model = str(cfg.get("model", "")).lower()
+    if provider:
+        if provider == "deepseek":
+            return True
+        if provider == "custom":
+            return "deepseek" in base
+        return False
+    # Legacy configs/tests without an explicit provider keep the old heuristic.
     return "deepseek" in base or model.startswith("deepseek")
 
 
 def model_supports_vision(cfg: dict[str, Any]) -> bool:
     """Whether the configured model can accept image input for computer mode.
 
-    For non-DeepSeek OpenAI-compatible endpoints we optimistically allow any
-    model (the endpoint decides); API errors are mapped to a clear hint later.
+    For non-DeepSeek endpoints we optimistically allow any model (the endpoint
+    decides); API errors are mapped to a clear hint later.
     """
     if not is_deepseek_endpoint(cfg):
         return True
@@ -66,14 +97,51 @@ def ensure_vision_cfg(cfg: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     return patched, True
 
 
+# --------------------------------------------------------------------- URLs
+_OP_SUFFIXES = ("/chat/completions", "/messages", "/models")
+
+
+def normalize_base_url(base_url: str, default: str = "https://api.deepseek.com") -> str:
+    """Return the API root without a trailing operation suffix.
+
+    Query strings are preserved so Azure-style `?api-version=...` endpoints and
+    custom gateways keep working.
+    """
+    base = (base_url or default).strip()
+    parsed = urlsplit(base)
+    path = parsed.path.rstrip("/")
+    for suffix in _OP_SUFFIXES:
+        if path.endswith(suffix):
+            path = path[: -len(suffix)].rstrip("/")
+            break
+    return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
+
+
+def _join_endpoint(base_url: str, suffix: str, protocol: str = OPENAI_COMPATIBLE) -> str:
+    base = normalize_base_url(base_url)
+    parsed = urlsplit(base)
+    path = parsed.path.rstrip("/")
+    if protocol == ANTHROPIC_NATIVE and not path.endswith("/v1"):
+        path += "/v1"
+    path += suffix
+    return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
+
+
 def chat_completions_url(base_url: str) -> str:
-    base = (base_url or "https://api.deepseek.com").strip().rstrip("/")
-    if base.endswith("/chat/completions"):
-        return base
-    return base + "/chat/completions"
+    return _join_endpoint(base_url, "/chat/completions", OPENAI_COMPATIBLE)
 
 
-def _error_from_body(status: int, body_text: str) -> LLMError:
+def anthropic_messages_url(base_url: str) -> str:
+    return _join_endpoint(base_url, "/messages", ANTHROPIC_NATIVE)
+
+
+def models_url(base_url: str, protocol: str = OPENAI_COMPATIBLE) -> str:
+    proto = ANTHROPIC_NATIVE if protocol == ANTHROPIC_NATIVE else OPENAI_COMPATIBLE
+    return _join_endpoint(base_url, "/models", proto)
+
+
+# ------------------------------------------------------------------- errors
+def _error_from_body(status: int, body_text: str, provider_name: str = "DeepSeek") -> LLMError:
     detail = ""
     code = "http_error"
     try:
@@ -82,45 +150,51 @@ def _error_from_body(status: int, body_text: str) -> LLMError:
         if isinstance(err, dict):
             detail = str(err.get("message") or err.get("code") or "").strip()
             code = str(err.get("code") or err.get("type") or "http_error")
+        elif isinstance(err, str):
+            detail = err.strip()
+            code = str(obj.get("code") or obj.get("type") or "http_error") if isinstance(obj, dict) else "http_error"
         elif isinstance(obj, dict) and obj.get("message"):
             detail = str(obj["message"])
+        if isinstance(obj, dict) and obj.get("type") == "error" and not detail:
+            detail = str(obj.get("message") or "").strip()
     except Exception:
         detail = (body_text or "").strip()[:240]
 
     if status == 401:
-        return LLMError("API Key 无效或已过期，请在「设置」中检查 DeepSeek API Key。", "auth_error", status)
+        return LLMError(f"API Key 无效或已过期，请在「设置」中检查 {provider_name} API Key。", "auth_error", status)
     if status == 402:
-        return LLMError("DeepSeek 账户余额不足，请充值后再试。", "insufficient_balance", status)
+        return LLMError(f"{provider_name} 账户余额不足或额度已用完，请检查账户额度后再试。", "insufficient_balance", status)
     if status == 429:
         return LLMError("请求过于频繁或已触发限流，请稍后再试。", "rate_limited", status)
     if status == 404:
         return LLMError("接口地址或模型不存在，请检查 API 地址与模型名称。", "not_found", status)
     if status == 400:
         low = detail.lower()
-        if "model" in low and ("not exist" in low or "not found" in low or "invalid" in low):
+        if "model" in low and ("not exist" in low or "not found" in low or "not exist" in low or "invalid" in low or "does not exist" in low):
             return LLMError("模型名称不可用，请在「设置」中选择或填写正确的模型。", "invalid_model", status)
         if any(tag in low for tag in ("image", "vision", "multimodal", "图片", "多模态", "image_url")):
-            return LLMError(
-                "当前模型不支持图片输入。请切换到支持视觉的 DeepSeek V4.1 Flash（deepseek-flash）后再使用电脑模式。",
-                "vision_unsupported",
-                status,
-            )
+            if provider_name == "DeepSeek":
+                msg = "当前模型不支持图片输入。请切换到支持视觉的 DeepSeek V4.1 Flash（deepseek-flash）后再使用电脑模式。"
+            else:
+                msg = "当前模型不支持图片输入。请切换到支持视觉的模型后再使用电脑模式。"
+            return LLMError(msg, "vision_unsupported", status)
         if any(tag in low for tag in ("tool", "function call", "function_call", "工具")):
-            return LLMError(
-                "当前模型或接口不支持工具调用；电脑模式需要支持 Tools 的视觉模型（如 DeepSeek V4.1 Flash / deepseek-flash）。",
-                "tools_unsupported",
-                status,
-            )
+            if provider_name == "DeepSeek":
+                msg = "当前模型或接口不支持工具调用；电脑模式需要支持 Tools 的视觉模型（如 DeepSeek V4.1 Flash / deepseek-flash）。"
+            else:
+                msg = "当前模型或接口不支持工具调用；电脑模式需要支持 Tools 的视觉模型。"
+            return LLMError(msg, "tools_unsupported", status)
         msg = f"请求参数有误：{detail}" if detail else "请求参数有误，请检查模型设置。"
         return LLMError(msg, code or "bad_request", status)
     if status >= 500:
-        return LLMError(f"DeepSeek 服务暂时不可用（{status}），请稍后再试。", "server_error", status)
-    msg = f"DeepSeek 请求失败（{status}）"
+        return LLMError(f"{provider_name} 服务暂时不可用（{status}），请稍后再试。", "server_error", status)
+    msg = f"{provider_name} 请求失败（{status}）"
     if detail:
         msg += f"：{detail}"
     return LLMError(msg, code or "http_error", status)
 
 
+# ----------------------------------------------------------- sanitize helpers
 def _sanitize_messages(messages: Any) -> list[dict[str, str]]:
     if not isinstance(messages, list):
         raise LLMError("消息格式错误", "bad_request")
@@ -234,6 +308,7 @@ def _sanitize_rich_messages(messages: Any) -> list[dict[str, Any]]:
     return cleaned
 
 
+# -------------------------------------------------------- OpenAI payload/build
 def build_payload(
     messages: Any,
     cfg: dict[str, Any],
@@ -272,6 +347,200 @@ def build_payload(
     return payload
 
 
+# ------------------------------------------------------- Anthropic conversion
+_DATA_IMAGE_RE = re.compile(r"^data:(image/[a-zA-Z0-9.+-]+);base64,(.+)$", re.S)
+
+
+def _anthropic_image_block(url: str) -> dict[str, Any] | None:
+    match = _DATA_IMAGE_RE.match(url.strip())
+    if match:
+        return {
+            "type": "image",
+            "source": {"type": "base64", "media_type": match.group(1), "data": match.group(2)},
+        }
+    if url.startswith("https://") or url.startswith("http://"):
+        return {"type": "image", "source": {"type": "url", "url": url}}
+    return None
+
+
+def _json_object(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+    return {}
+
+
+def _anthropic_tool_result_content(content: Any) -> Any:
+    if isinstance(content, list):
+        blocks = []
+        for b in content:
+            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+                blocks.append({"type": "text", "text": b["text"]})
+        return blocks or ""
+    return str(content or "")
+
+
+def _sanitize_anthropic_messages(rich: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Convert sanitized OpenAI-style history into Anthropic message blocks."""
+    out: list[dict[str, Any]] = []
+
+    def append_blocks(role: str, blocks: list[dict[str, Any]]) -> None:
+        if not blocks:
+            return
+        if out and out[-1]["role"] == role:
+            out[-1]["content"].extend(blocks)
+        else:
+            out.append({"role": role, "content": blocks})
+
+    for msg in rich:
+        role = msg.get("role")
+        if role == "tool":
+            call_id = str(msg.get("tool_call_id") or "").strip()
+            if not call_id:
+                continue
+            block = {
+                "type": "tool_result",
+                "tool_use_id": call_id,
+                "content": _anthropic_tool_result_content(msg.get("content")),
+            }
+            # Tool results are always user-role messages; consecutive tool
+            # results get merged into one user turn.
+            append_blocks("user", [block])
+            continue
+
+        if role == "user":
+            content = msg.get("content")
+            blocks: list[dict[str, Any]] = []
+            if isinstance(content, str):
+                if content.strip():
+                    blocks.append({"type": "text", "text": content})
+            elif isinstance(content, list):
+                for b in content:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip():
+                        blocks.append({"type": "text", "text": b["text"]})
+                    elif b.get("type") == "image_url":
+                        iu = b.get("image_url")
+                        url = iu.get("url") if isinstance(iu, dict) else (iu if isinstance(iu, str) else "")
+                        img = _anthropic_image_block(url) if isinstance(url, str) else None
+                        if img:
+                            blocks.append(img)
+            append_blocks("user", blocks)
+            continue
+
+        if role == "assistant":
+            blocks = []
+            content = msg.get("content")
+            if isinstance(content, str) and content.strip():
+                blocks.append({"type": "text", "text": content})
+            elif isinstance(content, list):
+                for b in content:
+                    if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip():
+                        blocks.append({"type": "text", "text": b["text"]})
+            for tc in msg.get("tool_calls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                name = str(fn.get("name") or "").strip()
+                if not name:
+                    continue
+                blocks.append(
+                    {
+                        "type": "tool_use",
+                        "id": str(tc.get("id") or f"toolu_{len(blocks)}"),
+                        "name": name,
+                        "input": _json_object(fn.get("arguments")),
+                    }
+                )
+            append_blocks("assistant", blocks)
+
+    return out
+
+
+def _anthropic_tools(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for tool in tools or []:
+        if not isinstance(tool, dict):
+            continue
+        fn = tool.get("function") if isinstance(tool.get("function"), dict) else None
+        if fn is None:
+            # Already in Anthropic shape.
+            if tool.get("name") and isinstance(tool.get("input_schema"), dict):
+                out.append(tool)
+            continue
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        out.append(
+            {
+                "name": name,
+                "description": str(fn.get("description") or ""),
+                "input_schema": fn.get("parameters") if isinstance(fn.get("parameters"), dict) else {"type": "object", "properties": {}},
+            }
+        )
+    return out
+
+
+def build_anthropic_payload(
+    messages: Any,
+    cfg: dict[str, Any],
+    stream: bool = True,
+    tools: list[dict[str, Any]] | None = None,
+    allow_multimodal: bool = False,
+) -> dict[str, Any]:
+    if allow_multimodal:
+        rich = _sanitize_rich_messages(messages)
+    else:
+        rich = _sanitize_messages(messages)  # type: ignore[assignment]
+    converted = _sanitize_anthropic_messages(rich)  # type: ignore[arg-type]
+    if not any(m["role"] == "user" for m in converted):
+        raise LLMError("没有可发送的用户消息", "bad_request")
+
+    payload: dict[str, Any] = {
+        "model": str(cfg.get("model") or "claude-sonnet-4-5"),
+        "messages": converted,
+        "stream": bool(stream),
+    }
+    system_prompt = str(cfg.get("system_prompt") or "").strip()
+    if system_prompt:
+        payload["system"] = system_prompt
+
+    anthropic_tools = _anthropic_tools(tools)
+    if anthropic_tools:
+        payload["tools"] = anthropic_tools
+
+    # Extended thinking requires preserving signed thinking blocks across tool
+    # turns; enable it for plain conversation only and keep any tool history on
+    # the reliable non-thinking path.
+    history_has_tools = any(
+        isinstance(m.get("content"), list)
+        and any(isinstance(b, dict) and b.get("type") in ("tool_use", "tool_result") for b in m["content"])
+        for m in converted
+    )
+    thinking_on = bool(cfg.get("thinking")) and not anthropic_tools and not history_has_tools
+    if thinking_on:
+        effort = str(cfg.get("reasoning_effort") or "high")
+        budget = 4096 if effort == "max" else 2048
+        payload["thinking"] = {"type": "enabled", "budget_tokens": budget}
+        payload["max_tokens"] = 8192
+    else:
+        payload["max_tokens"] = 4096
+        try:
+            temp = float(cfg.get("temperature", 0.7))
+        except (TypeError, ValueError):
+            temp = 0.7
+        payload["temperature"] = max(0.0, min(1.0, temp))
+    return payload
+
+
+# ---------------------------------------------------------- OpenAI parsing
 def _delta_text(value: Any) -> str:
     if isinstance(value, str):
         return value
@@ -324,7 +593,13 @@ def _merge_tool_calls(acc: dict[int, dict[str, Any]], tool_calls: Any, full_mess
                 entry["function"]["arguments"] = json.dumps(args, ensure_ascii=False)
 
 
+# ---------------------------------------------------------------- client
 class DeepSeekClient:
+    """Streaming client for OpenAI-compatible and Anthropic-compatible APIs.
+
+    The historical class name is kept so existing imports keep working.
+    """
+
     def __init__(
         self,
         connect_timeout: float = 15.0,
@@ -335,15 +610,30 @@ class DeepSeekClient:
         self.transport = transport
 
     def _headers(self, cfg: dict[str, Any], stream: bool = True) -> dict[str, str]:
+        protocol = provider_protocol(cfg)
         key = str(cfg.get("api_key") or "").strip()
-        if not key:
-            raise LLMError("还没有配置 DeepSeek API Key，请先打开左下角「设置」填写。", "no_api_key")
-        return {
-            "Authorization": f"Bearer {key}",
+        label = _short_label(cfg)
+        if not key and provider_key_required(cfg):
+            raise LLMError(f"还没有配置 {label} API Key，请先打开左下角「设置」填写。", "no_api_key")
+        accept = "text/event-stream" if stream else "application/json"
+        if protocol == ANTHROPIC_NATIVE:
+            headers = {
+                "Content-Type": "application/json",
+                "Accept": accept,
+                "anthropic-version": ANTHROPIC_VERSION,
+                "User-Agent": USER_AGENT,
+            }
+            if key:
+                headers["x-api-key"] = key
+            return headers
+        headers = {
             "Content-Type": "application/json",
-            "Accept": "text/event-stream" if stream else "application/json",
-            "User-Agent": "VoiceChat/2.0",
+            "Accept": accept,
+            "User-Agent": USER_AGENT,
         }
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        return headers
 
     async def chat_stream(
         self,
@@ -352,6 +642,21 @@ class DeepSeekClient:
         tools: list[dict[str, Any]] | None = None,
         allow_multimodal: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
+        if provider_protocol(cfg) == ANTHROPIC_NATIVE:
+            async for event in self._chat_stream_anthropic(messages, cfg, tools=tools, allow_multimodal=allow_multimodal):
+                yield event
+            return
+        async for event in self._chat_stream_openai(messages, cfg, tools=tools, allow_multimodal=allow_multimodal):
+            yield event
+
+    async def _chat_stream_openai(
+        self,
+        messages: Any,
+        cfg: dict[str, Any],
+        tools: list[dict[str, Any]] | None = None,
+        allow_multimodal: bool = False,
+    ) -> AsyncIterator[dict[str, Any]]:
+        label = _short_label(cfg)
         headers = self._headers(cfg, stream=True)
         url = chat_completions_url(str(cfg.get("base_url") or ""))
         payload = build_payload(messages, cfg, stream=True, tools=tools, allow_multimodal=allow_multimodal)
@@ -360,7 +665,7 @@ class DeepSeekClient:
                 async with client.stream("POST", url, headers=headers, json=payload) as resp:
                     if resp.status_code != 200:
                         body = await resp.aread()
-                        raise _error_from_body(resp.status_code, body.decode("utf-8", errors="replace"))
+                        raise _error_from_body(resp.status_code, body.decode("utf-8", errors="replace"), label)
                     finish_reason: str | None = None
                     tool_acc: dict[int, dict[str, Any]] = {}
                     async for raw_line in resp.aiter_lines():
@@ -385,7 +690,7 @@ class DeepSeekClient:
                         if obj.get("error"):
                             err = obj["error"]
                             msg = err.get("message") if isinstance(err, dict) else str(err)
-                            raise LLMError(f"DeepSeek 返回错误：{msg or '未知错误'}", "stream_error")
+                            raise LLMError(f"{label} 返回错误：{msg or '未知错误'}", "stream_error")
                         usage = obj.get("usage")
                         if usage:
                             yield {"type": "usage", "usage": usage}
@@ -427,18 +732,165 @@ class DeepSeekClient:
         except LLMError:
             raise
         except httpx.TimeoutException as exc:
-            raise LLMError("请求 DeepSeek 超时，请检查网络后重试。", "timeout") from exc
+            raise LLMError(f"请求 {label} 超时，请检查网络后重试。", "timeout") from exc
         except httpx.RequestError as exc:
-            logger.warning("DeepSeek request error: %s", exc)
-            raise LLMError("无法连接到 DeepSeek，请检查网络或 API 地址。", "network_error") from exc
+            logger.warning("%s request error: %s", label, exc)
+            raise LLMError(f"无法连接到 {label}，请检查网络或 API 地址。", "network_error") from exc
+
+    @staticmethod
+    def _map_anthropic_stop(reason: Any) -> str | None:
+        if not isinstance(reason, str) or not reason:
+            return None
+        return {
+            "end_turn": "stop",
+            "tool_use": "tool_calls",
+            "max_tokens": "length",
+            "stop_sequence": "stop",
+            "refusal": "content_filter",
+        }.get(reason, reason)
+
+    async def _chat_stream_anthropic(
+        self,
+        messages: Any,
+        cfg: dict[str, Any],
+        tools: list[dict[str, Any]] | None = None,
+        allow_multimodal: bool = False,
+    ) -> AsyncIterator[dict[str, Any]]:
+        label = _short_label(cfg)
+        headers = self._headers(cfg, stream=True)
+        url = anthropic_messages_url(str(cfg.get("base_url") or "https://api.anthropic.com"))
+        payload = build_anthropic_payload(messages, cfg, stream=True, tools=tools, allow_multimodal=allow_multimodal)
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+                async with client.stream("POST", url, headers=headers, json=payload) as resp:
+                    if resp.status_code != 200:
+                        body = await resp.aread()
+                        raise _error_from_body(resp.status_code, body.decode("utf-8", errors="replace"), label)
+                    finish_reason: str | None = None
+                    tool_acc: dict[int, dict[str, Any]] = {}
+                    async for raw_line in resp.aiter_lines():
+                        line = raw_line.strip()
+                        if not line or line.startswith(":") or line.startswith("event:"):
+                            continue
+                        if line.startswith("data:"):
+                            data = line[5:].strip()
+                        elif line.startswith("{"):
+                            data = line
+                        else:
+                            continue
+                        if data == "[DONE]":
+                            break
+                        try:
+                            obj = json.loads(data)
+                        except json.JSONDecodeError:
+                            logger.debug("Ignoring malformed Anthropic SSE line: %.160s", data)
+                            continue
+                        if not isinstance(obj, dict):
+                            continue
+                        etype = obj.get("type")
+                        if etype == "error":
+                            err = obj.get("error") if isinstance(obj.get("error"), dict) else {}
+                            msg = str(err.get("message") or obj.get("message") or "未知错误")
+                            raise LLMError(f"{label} 返回错误：{msg}", "stream_error")
+                        if etype == "message_start":
+                            message_obj = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+                            usage = message_obj.get("usage")
+                            if isinstance(usage, dict):
+                                yield {"type": "usage", "usage": usage}
+                            continue
+                        if etype == "content_block_start":
+                            try:
+                                idx = int(obj.get("index", 0))
+                            except (TypeError, ValueError):
+                                idx = 0
+                            cb = obj.get("content_block") if isinstance(obj.get("content_block"), dict) else {}
+                            ctype = cb.get("type")
+                            if ctype == "tool_use":
+                                tool_acc[idx] = {
+                                    "id": str(cb.get("id") or ""),
+                                    "name": str(cb.get("name") or ""),
+                                    "arguments": "",
+                                }
+                            elif ctype == "text" and isinstance(cb.get("text"), str) and cb["text"]:
+                                yield {"type": "content", "text": cb["text"]}
+                            elif ctype == "thinking" and isinstance(cb.get("thinking"), str) and cb["thinking"]:
+                                yield {"type": "reasoning", "text": cb["thinking"]}
+                            continue
+                        if etype == "content_block_delta":
+                            try:
+                                idx = int(obj.get("index", 0))
+                            except (TypeError, ValueError):
+                                idx = 0
+                            delta = obj.get("delta") if isinstance(obj.get("delta"), dict) else {}
+                            dtype = delta.get("type")
+                            if dtype == "text_delta":
+                                text = delta.get("text")
+                                if isinstance(text, str) and text:
+                                    yield {"type": "content", "text": text}
+                            elif dtype == "thinking_delta":
+                                text = delta.get("thinking")
+                                if isinstance(text, str) and text:
+                                    yield {"type": "reasoning", "text": text}
+                            elif dtype == "input_json_delta":
+                                if idx in tool_acc:
+                                    piece = delta.get("partial_json")
+                                    if isinstance(piece, str):
+                                        tool_acc[idx]["arguments"] += piece
+                            continue
+                        if etype == "message_delta":
+                            delta = obj.get("delta") if isinstance(obj.get("delta"), dict) else {}
+                            if delta.get("stop_reason"):
+                                finish_reason = self._map_anthropic_stop(delta.get("stop_reason"))
+                            usage = obj.get("usage")
+                            if isinstance(usage, dict):
+                                yield {"type": "usage", "usage": usage}
+                            continue
+                        if etype == "message_stop":
+                            break
+                    if tool_acc:
+                        calls: list[dict[str, Any]] = []
+                        stamp = int(time.time() * 1000)
+                        for idx in sorted(tool_acc.keys()):
+                            entry = tool_acc[idx]
+                            if not entry["name"]:
+                                continue
+                            if not entry["id"]:
+                                entry["id"] = f"toolu_{idx}_{stamp}"
+                            calls.append(
+                                {
+                                    "id": entry["id"],
+                                    "type": "function",
+                                    "function": {
+                                        "name": entry["name"],
+                                        "arguments": entry["arguments"] or "{}",
+                                    },
+                                }
+                            )
+                        if calls:
+                            yield {"type": "tool_calls", "tool_calls": calls}
+                    yield {"type": "done", "finish_reason": finish_reason}
+        except LLMError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise LLMError(f"请求 {label} 超时，请检查网络后重试。", "timeout") from exc
+        except httpx.RequestError as exc:
+            logger.warning("%s request error: %s", label, exc)
+            raise LLMError(f"无法连接到 {label}，请检查网络或 API 地址。", "network_error") from exc
 
     async def test_connection(self, cfg: dict[str, Any]) -> str:
+        if provider_protocol(cfg) == ANTHROPIC_NATIVE:
+            return await self._test_connection_anthropic(cfg)
+        return await self._test_connection_openai(cfg)
+
+    async def _test_connection_openai(self, cfg: dict[str, Any]) -> str:
+        label = _short_label(cfg)
         headers = self._headers(cfg, stream=False)
         url = chat_completions_url(str(cfg.get("base_url") or ""))
+        model_id = str(cfg.get("model") or DEFAULT_MODEL)
         payload: dict[str, Any] = {
-            "model": str(cfg.get("model") or DEFAULT_MODEL),
+            "model": model_id,
             "messages": [{"role": "user", "content": "你好"}],
-            "max_tokens": 1,
+            "max_tokens": 16,
             "stream": False,
         }
         if is_deepseek_endpoint(cfg):
@@ -449,16 +901,167 @@ class DeepSeekClient:
                 transport=self.transport,
             ) as client:
                 resp = await client.post(url, headers=headers, json=payload)
+                # OpenAI reasoning models reject `max_tokens` and require
+                # `max_completion_tokens`; retry once when that is the only issue.
+                if resp.status_code == 400 and "max_tokens" in resp.text.lower():
+                    retry_payload = dict(payload)
+                    retry_payload.pop("max_tokens", None)
+                    retry_payload["max_completion_tokens"] = 16
+                    resp = await client.post(url, headers=headers, json=retry_payload)
             if resp.status_code != 200:
-                raise _error_from_body(resp.status_code, resp.text)
+                raise _error_from_body(resp.status_code, resp.text, label)
             try:
                 data = resp.json()
             except Exception:
                 data = {}
-            return str(data.get("model") or cfg.get("model") or "deepseek")
+            return str(data.get("model") or model_id or "deepseek")
         except LLMError:
             raise
         except httpx.TimeoutException as exc:
-            raise LLMError("连接 DeepSeek 超时，请检查网络。", "timeout") from exc
+            raise LLMError(f"连接 {label} 超时，请检查网络。", "timeout") from exc
         except httpx.RequestError as exc:
-            raise LLMError("无法连接到 DeepSeek，请检查网络或 API 地址。", "network_error") from exc
+            raise LLMError(f"无法连接到 {label}，请检查网络或 API 地址。", "network_error") from exc
+
+    async def _test_connection_anthropic(self, cfg: dict[str, Any]) -> str:
+        label = _short_label(cfg)
+        headers = self._headers(cfg, stream=False)
+        url = anthropic_messages_url(str(cfg.get("base_url") or "https://api.anthropic.com"))
+        model_id = str(cfg.get("model") or "claude-sonnet-4-5")
+        payload: dict[str, Any] = {
+            "model": model_id,
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "你好"}],
+            "stream": False,
+        }
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=10.0, read=30.0, write=15.0, pool=10.0),
+                transport=self.transport,
+            ) as client:
+                resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code != 200:
+                raise _error_from_body(resp.status_code, resp.text, label)
+            try:
+                data = resp.json()
+            except Exception:
+                data = {}
+            return str(data.get("model") or model_id)
+        except LLMError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise LLMError(f"连接 {label} 超时，请检查网络。", "timeout") from exc
+        except httpx.RequestError as exc:
+            raise LLMError(f"无法连接到 {label}，请检查网络或 API 地址。", "network_error") from exc
+
+    # ------------------------------------------------------------ models API
+    async def fetch_models(self, cfg: dict[str, Any]) -> list[dict[str, str]]:
+        """Fetch the provider's model list, normalized to [{id, name}]."""
+        protocol = provider_protocol(cfg)
+        label = _short_label(cfg)
+        headers = self._headers(cfg, stream=False)
+        base = str(cfg.get("base_url") or "")
+        if protocol == ANTHROPIC_NATIVE:
+            return await self._fetch_models_anthropic(base, headers, label)
+        return await self._fetch_models_openai(base, headers, label)
+
+    @staticmethod
+    def _parse_model_items(data: Any) -> list[dict[str, str]]:
+        items: Any = None
+        if isinstance(data, list):
+            items = data
+        elif isinstance(data, dict):
+            for key in ("data", "models", "result", "items"):
+                if isinstance(data.get(key), list):
+                    items = data[key]
+                    break
+        out: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in items or []:
+            mid: Any = None
+            name: Any = None
+            if isinstance(item, str):
+                mid = item
+            elif isinstance(item, dict):
+                mid = (
+                    item.get("id")
+                    or item.get("model")
+                    or item.get("model_name")
+                    or item.get("modelName")
+                    or item.get("name")
+                )
+                name = item.get("display_name") or item.get("displayName") or item.get("name")
+            if not isinstance(mid, str):
+                continue
+            mid = mid.strip()
+            if not mid or mid in seen:
+                continue
+            seen.add(mid)
+            display = name.strip() if isinstance(name, str) and name.strip() else mid
+            out.append({"id": mid, "name": display})
+        return out
+
+    async def _fetch_models_openai(self, base: str, headers: dict[str, str], label: str) -> list[dict[str, str]]:
+        url = models_url(base, OPENAI_COMPATIBLE)
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=10.0, read=30.0, write=15.0, pool=10.0),
+                transport=self.transport,
+            ) as client:
+                resp = await client.get(url, headers=headers)
+            if resp.status_code != 200:
+                raise _error_from_body(resp.status_code, resp.text, label)
+            try:
+                data = resp.json()
+            except Exception as exc:
+                raise LLMError("模型列表返回格式无法解析。", "bad_response") from exc
+            models = self._parse_model_items(data)
+            if not models:
+                raise LLMError("接口返回了空的模型列表。", "empty_models")
+            return models
+        except LLMError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise LLMError(f"获取 {label} 模型列表超时，请检查网络。", "timeout") from exc
+        except httpx.RequestError as exc:
+            raise LLMError(f"无法连接到 {label}，请检查网络或 API 地址。", "network_error") from exc
+
+    async def _fetch_models_anthropic(self, base: str, headers: dict[str, str], label: str) -> list[dict[str, str]]:
+        url = models_url(base or "https://api.anthropic.com", ANTHROPIC_NATIVE)
+        all_items: list[dict[str, str]] = []
+        seen: set[str] = set()
+        after_id: str | None = None
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=10.0, read=30.0, write=15.0, pool=10.0),
+                transport=self.transport,
+            ) as client:
+                for _page in range(5):
+                    params: dict[str, Any] = {"limit": 1000}
+                    if after_id:
+                        params["after_id"] = after_id
+                    resp = await client.get(url, headers=headers, params=params)
+                    if resp.status_code != 200:
+                        raise _error_from_body(resp.status_code, resp.text, label)
+                    try:
+                        data = resp.json()
+                    except Exception as exc:
+                        raise LLMError("模型列表返回格式无法解析。", "bad_response") from exc
+                    page_items = self._parse_model_items(data)
+                    for item in page_items:
+                        if item["id"] not in seen:
+                            seen.add(item["id"])
+                            all_items.append(item)
+                    has_more = bool(data.get("has_more")) if isinstance(data, dict) else False
+                    last_id = data.get("last_id") if isinstance(data, dict) else None
+                    if not has_more or not isinstance(last_id, str) or not last_id or last_id == after_id:
+                        break
+                    after_id = last_id
+            if not all_items:
+                raise LLMError("接口返回了空的模型列表。", "empty_models")
+            return all_items
+        except LLMError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise LLMError(f"获取 {label} 模型列表超时，请检查网络。", "timeout") from exc
+        except httpx.RequestError as exc:
+            raise LLMError(f"无法连接到 {label}，请检查网络或 API 地址。", "network_error") from exc

@@ -26,9 +26,49 @@ export interface ModelPreset {
   vision?: boolean;
 }
 
+export type ApiProtocol = 'openai' | 'anthropic';
+
+export interface ApiProvider {
+  id: string;
+  name: string;
+  group: string;
+  protocol: ApiProtocol;
+  base_url: string;
+  api_key_url: string;
+  key_required: boolean;
+  key_placeholder: string;
+  desc: string;
+  default_models: string[];
+}
+
+export interface FetchedModel {
+  id: string;
+  name?: string;
+}
+
+export interface ModelListResponse {
+  ok: boolean;
+  models: FetchedModel[];
+  source: 'api' | 'fallback' | 'none';
+  count: number;
+  message?: string;
+  code?: string;
+  elapsed_ms?: number;
+}
+
+export interface ConnectionTestResponse {
+  ok: boolean;
+  message: string;
+  model?: string;
+  code?: string;
+  provider?: string;
+}
+
 export interface BackendConfig {
   has_api_key: boolean;
   api_key_hint: string;
+  provider: string;
+  protocol: ApiProtocol;
   base_url: string;
   model: string;
   thinking: boolean;
@@ -51,6 +91,7 @@ export interface ConfigResponse {
   voices: VoiceOption[];
   voice_styles: VoiceStyle[];
   model_presets: ModelPreset[];
+  api_providers: ApiProvider[];
   default_system_prompt: string;
   version: string;
 }

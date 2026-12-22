@@ -4,19 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>语聊 VoiceChat — 本地离线的 Windows AI 语音伙伴</title>
-  <meta name="description" content="语聊 VoiceChat 是一款 Windows 桌面 AI 语音聊天应用：DeepSeek 流式对话，SenseVoice 语音识别与 Breeze TTS 2 语音合成全部在本机离线完成。支持沉浸式语音通话、随时打断与电脑模式。">
+  <meta name="description" content="语聊 VoiceChat 是一款 Windows 桌面 AI 语音聊天应用：支持 DeepSeek、OpenAI、Anthropic Claude 等 24+ 服务商与任意自定义 API，SenseVoice 语音识别与 Breeze TTS 2 语音合成全部在本机离线完成。支持沉浸式语音通话、随时打断与电脑模式。">
   <meta name="author" content="VoiceChat">
   <meta name="theme-color" content="#fafafa">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:site_name" content="语聊 VoiceChat">
   <meta property="og:title" content="语聊 VoiceChat — 像打电话一样和 AI 聊天">
-  <meta property="og:description" content="Windows 桌面 AI 语音伙伴。DeepSeek 流式对话，语音识别与合成全部在本机离线完成。">
+  <meta property="og:description" content="Windows 桌面 AI 语音伙伴。24+ AI 服务商与自定义 API，语音识别与合成全部在本机离线完成。">
   <meta property="og:url" content="https://yypdks1.github.io/yuliao-voicechat/">
   <meta property="og:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/chat-light.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="语聊 VoiceChat — 像打电话一样和 AI 聊天">
-  <meta name="twitter:description" content="Windows 桌面 AI 语音伙伴。DeepSeek 流式对话，语音识别与合成全部在本机离线完成。">
+  <meta name="twitter:description" content="Windows 桌面 AI 语音伙伴。24+ AI 服务商与自定义 API，语音识别与合成全部在本机离线完成。">
   <meta name="twitter:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/chat-light.png">
   <link rel="canonical" href="https://yypdks1.github.io/yuliao-voicechat/">
   <link rel="icon" type="image/png" href="assets/icon.png">
@@ -47,6 +47,7 @@
 
       <nav class="main-nav" aria-label="主导航">
         <a href="#features">功能</a>
+        <a href="#providers">服务商</a>
         <a href="#call">语音通话</a>
         <a href="#computer">电脑模式</a>
         <a href="#voices">音色</a>
@@ -72,6 +73,7 @@
     <nav class="mobile-menu" id="mobileMenu" aria-label="移动端导航" hidden>
       <div class="container">
         <a href="#features">功能</a>
+        <a href="#providers">服务商</a>
         <a href="#call">语音通话</a>
         <a href="#computer">电脑模式</a>
         <a href="#voices">音色</a>
@@ -86,9 +88,9 @@
     <section class="hero" id="top">
       <div class="container">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span>v2.0.1 已发布 · 声音更稳，响应更快</p>
+          <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span>v2.1.0 已发布 · 多服务商 · 自定义 API</p>
           <h1>像打电话一样，<br><span class="grad-text">和 AI 聊天。</span></h1>
-          <p class="lead">语聊 VoiceChat 把 DeepSeek 的流式对话、SenseVoice 的语音识别和 Breeze TTS 2 的语音合成装进你的电脑。语音全部在本机离线完成——装好即用，开口即聊。</p>
+          <p class="lead">语聊 VoiceChat 把 24+ 家 AI 服务商与自定义 API 的流式对话、SenseVoice 的语音识别和 Breeze TTS 2 的语音合成装进你的电脑。语音全部在本机离线完成——装好即用，开口即聊。</p>
           <div class="hero-cta">
             <a class="btn btn-primary btn-large" href="https://github.com/YYPDKS1/yuliao-voicechat/releases/latest" target="_blank" rel="noopener">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
@@ -105,16 +107,16 @@
         <div class="hero-visual">
           <div class="hero-glow" aria-hidden="true"></div>
           <figure class="shot hero-shot">
-            <img src="assets/screenshots/chat-light.png" width="1180" height="820" alt="语聊 VoiceChat 浅色主界面：左侧为会话列表，中间为 DeepSeek 流式对话，底部输入框可切换语音通话与电脑模式。" loading="eager" fetchpriority="high" decoding="async">
+            <img src="assets/screenshots/chat-light.png" width="1180" height="820" alt="语聊 VoiceChat 浅色主界面：左侧为会话列表，中间为 AI 流式对话，底部输入框可切换语音通话与电脑模式。" loading="eager" fetchpriority="high" decoding="async">
           </figure>
           <div class="float-chip chip-1" aria-hidden="true"><span class="chip-dot"></span>本地语音引擎就绪</div>
-          <div class="float-chip chip-2" aria-hidden="true"><span class="chip-dot"></span>12 种音色 · 7 种风格</div>
+          <div class="float-chip chip-2" aria-hidden="true"><span class="chip-dot"></span>24+ 服务商 · 自定义 API</div>
           <div class="float-chip chip-3" aria-hidden="true"><span class="chip-dot"></span>随时开口打断</div>
         </div>
 
         <dl class="stat-band">
-          <div class="stat"><dt>12 种</dt><dd>预设音色，女声 / 男声自由筛选</dd></div>
-          <div class="stat"><dt>7 种</dt><dd>声音风格，一键试听与切换</dd></div>
+          <div class="stat"><dt>24+</dt><dd>AI 服务商，另支持任意自定义 API</dd></div>
+          <div class="stat"><dt>12 种</dt><dd>预设音色 · 7 种声音风格</dd></div>
           <div class="stat"><dt>100%</dt><dd>语音识别与合成在本机离线完成</dd></div>
           <div class="stat"><dt>10 个</dt><dd>电脑工具，看屏幕也能动手操作</dd></div>
         </dl>
@@ -126,10 +128,34 @@
         <header class="section-head reveal">
           <p class="eyebrow">核心能力</p>
           <h2>不只是聊天框，<br>而是一位随叫随到的语音伙伴。</h2>
-          <p class="section-lead">从实时字幕到全屏通话，从 12 种音色到替你操作电脑的任务模式，该有的都在一台 Windows 电脑里。</p>
+          <p class="section-lead">从 24+ 家 AI 服务商到全屏语音通话，从 12 种音色到替你操作电脑的任务模式，该有的都在一台 Windows 电脑里。</p>
         </header>
 
         <div class="feature-grid">
+          <article class="feature reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18"/><path d="M12 3a15 15 0 0 0 0 18"/></svg>
+            </div>
+            <h3>24+ 服务商，自定义 API</h3>
+            <p>内置 DeepSeek、OpenAI、Anthropic Claude、Gemini、Groq、Kimi、通义千问、Ollama、LM Studio、vLLM 等 24+ 服务商；支持 OpenAI 兼容与 Anthropic 原生协议，也可以自定义任意 Base URL。</p>
+          </article>
+
+          <article class="feature reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>
+            </div>
+            <h3>自动获取模型列表</h3>
+            <p>在「设置 → 模型与 API」点击「获取模型列表」，按当前服务商、地址与 Key 实时读取模型并填充下拉列表；读取失败时回退常用模型，也可以手动输入模型名。</p>
+          </article>
+
+          <article class="feature reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+            </div>
+            <h3>一键测试连接</h3>
+            <p>用当前草稿配置发送一条极短的对话请求，无需先保存即可验证地址、Key 与模型是否可用，并给出具体成功或错误原因。</p>
+          </article>
+
           <article class="feature reveal">
             <div class="feature-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92Z"/></svg>
@@ -167,7 +193,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
             </div>
             <h3>电脑模式</h3>
-            <p>让 DeepSeek 看见你的屏幕，并通过鼠标、键盘、打开应用等工具替你完成任务。每一步都有截图回传，过程实时可见、随时可停。</p>
+            <p>让 AI 看见你的屏幕，并通过鼠标、键盘、打开应用等工具替你完成任务。每一步都有截图回传，过程实时可见、随时可停。</p>
           </article>
 
           <article class="feature reveal">
@@ -177,6 +203,83 @@
             <h3>极简黑白，双主题</h3>
             <p>无边框窗口中，注意力全部留给对话与声音。浅色与深色主题一键切换，界面风格和语聊 Logo 保持统一。</p>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-soft" id="providers">
+      <div class="container">
+        <div class="split">
+          <div class="split-copy reveal">
+            <p class="eyebrow">多服务商 · 自定义 API</p>
+            <h2>不绑定一家，<br>模型由你选择。</h2>
+            <p class="section-lead">内置 24+ 家服务商与任意自定义 API。无论是云端模型、国内大模型平台，还是本机的 Ollama / LM Studio / vLLM，都可以在同一个界面里对话、打电话和操作电脑。</p>
+            <ul class="check-list">
+              <li><span class="check" aria-hidden="true">✓</span>OpenAI 兼容协议覆盖绝大多数服务商、中转与自建接口</li>
+              <li><span class="check" aria-hidden="true">✓</span>Anthropic 原生 Messages 协议，支持流式思考与工具调用</li>
+              <li><span class="check" aria-hidden="true">✓</span>一键获取模型列表，失败自动回退常用模型，也可手动填写</li>
+              <li><span class="check" aria-hidden="true">✓</span>用当前草稿一键测试地址、Key 与模型，无需先保存</li>
+              <li><span class="check" aria-hidden="true">✓</span>切换服务商自动隔离旧 Key；Ollama / LM Studio / vLLM 可免 Key 使用</li>
+            </ul>
+            <div class="split-actions">
+              <a class="btn btn-primary" href="https://github.com/YYPDKS1/yuliao-voicechat#readme" target="_blank" rel="noopener">查看使用说明</a>
+              <a class="btn btn-ghost" href="#download">下载体验</a>
+            </div>
+          </div>
+
+          <div class="split-visual reveal">
+            <div class="provider-panel">
+              <div class="provider-panel-head">
+                <span class="panel-dot" aria-hidden="true"></span>
+                <strong>API 服务商</strong>
+                <span class="provider-protocol">OpenAI 兼容 · Anthropic 原生</span>
+              </div>
+              <ul class="provider-pills" aria-label="内置服务商">
+                <li>DeepSeek</li>
+                <li>OpenAI</li>
+                <li>Anthropic Claude</li>
+                <li>Google Gemini</li>
+                <li>xAI Grok</li>
+                <li>Groq</li>
+                <li>OpenRouter</li>
+                <li>Together AI</li>
+                <li>Fireworks AI</li>
+                <li>DeepInfra</li>
+                <li>Mistral AI</li>
+                <li>Perplexity</li>
+                <li>硅基流动 SiliconFlow</li>
+                <li>阿里云百炼</li>
+                <li>月之暗面 Kimi</li>
+                <li>智谱 BigModel</li>
+                <li>火山方舟 · 豆包</li>
+                <li>百度智能云千帆</li>
+                <li>腾讯混元</li>
+                <li>MiniMax</li>
+                <li>讯飞星火</li>
+                <li>阶跃星辰</li>
+                <li>零一万物</li>
+                <li>百川智能</li>
+                <li>Ollama</li>
+                <li>LM Studio</li>
+                <li>vLLM</li>
+                <li class="is-accent">自定义 API</li>
+              </ul>
+              <div class="provider-steps">
+                <div class="provider-step">
+                  <span class="provider-step-num">1</span>
+                  <div><strong>选择服务商</strong><small>也可以选择「自定义 API」填写任意 Base URL</small></div>
+                </div>
+                <div class="provider-step">
+                  <span class="provider-step-num">2</span>
+                  <div><strong>获取模型列表</strong><small>实时读取服务商模型，也可以手动输入模型名</small></div>
+                </div>
+                <div class="provider-step">
+                  <span class="provider-step-num">3</span>
+                  <div><strong>测试连接</strong><small>用当前草稿配置验证地址、Key 与模型是否可用</small></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -234,7 +337,7 @@
           <div class="split-copy reveal">
             <p class="eyebrow">电脑模式</p>
             <h2>让 AI 看见屏幕，<br>也替你动手。</h2>
-            <p class="section-lead">开启电脑模式后，语聊会截取当前屏幕交给 DeepSeek 判断；每执行一步操作就重新截图，直到完成任务并用自然语言总结结果。</p>
+            <p class="section-lead">开启电脑模式后，语聊会截取当前屏幕交给当前 AI 模型判断；每执行一步操作就重新截图，直到完成任务并用自然语言总结结果。</p>
             <ul class="check-list">
               <li><span class="check" aria-hidden="true">✓</span>10 个电脑工具：截图、点击、拖动、滚动、输入文字、快捷键、窗口、启动应用、等待等</li>
               <li><span class="check" aria-hidden="true">✓</span>支持多显示器与高 DPI 缩放，坐标自动换算</li>
@@ -242,7 +345,7 @@
               <li><span class="check" aria-hidden="true">✓</span>全局快捷键 Ctrl + Alt + Esc 随时紧急停止并释放按键</li>
               <li><span class="check" aria-hidden="true">✓</span>开启前确认、敏感操作先征求同意，任务全程可见</li>
             </ul>
-            <p class="notice">截图会发送给你配置的 DeepSeek 接口用于识别界面。开启前请先关闭屏幕上的密码、验证码等敏感内容。</p>
+            <p class="notice">截图会发送给你配置的模型服务接口用于识别界面。开启前请先关闭屏幕上的密码、验证码等敏感内容。</p>
           </div>
 
           <div class="split-visual reveal">
@@ -258,7 +361,7 @@
                   <figcaption>开启前确认：会看屏幕、会操作鼠标键盘、可随时停止</figcaption>
                 </figure>
                 <figure class="shot tab-panel" id="pc-panel-2" role="tabpanel" aria-labelledby="pc-tab-2" tabindex="0" hidden>
-                  <img src="assets/screenshots/computer-running.png" width="1180" height="820" alt="电脑模式运行中，右下角浮层显示 DeepSeek 正在操作电脑、最新屏幕截图与停止按钮。" loading="lazy" decoding="async">
+                  <img src="assets/screenshots/computer-running.png" width="1180" height="820" alt="电脑模式运行中，右下角浮层显示 AI 正在操作电脑、最新屏幕截图与停止按钮。" loading="lazy" decoding="async">
                   <figcaption>正在操作电脑：实时截图缩略图、当前步骤与停止按钮</figcaption>
                 </figure>
                 <figure class="shot tab-panel" id="pc-panel-3" role="tabpanel" aria-labelledby="pc-tab-3" tabindex="0" hidden>
@@ -328,7 +431,7 @@
           <div class="download-copy">
             <p class="eyebrow eyebrow-light">开始使用</p>
             <h2>把语聊装进你的 Windows。</h2>
-            <p>下载安装包，填入你自己的 DeepSeek API Key，剩下的交给本地语音引擎。第一次启动约需一分钟预热模型，之后每次 6–10 秒就绪。</p>
+            <p>下载安装包，选择你喜欢的 AI 服务商或自定义 API，填入 Key（本地模型可留空），剩下的交给本地语音引擎。第一次启动约需一分钟预热模型，之后每次 6–10 秒就绪。</p>
             <div class="download-actions">
               <a class="btn btn-light btn-large" href="https://github.com/YYPDKS1/yuliao-voicechat/releases/latest" target="_blank" rel="noopener">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
@@ -341,19 +444,19 @@
           </div>
 
           <div class="spec-card">
-            <h3>VoiceChat 2.0.1</h3>
+            <h3>VoiceChat 2.1.0</h3>
             <dl class="spec-list">
               <div><dt>平台</dt><dd>Windows 10 / 11 x64</dd></div>
-              <div><dt>安装包</dt><dd>约 3.41 GiB<span>3,660,118,280 字节</span></dd></div>
+              <div><dt>安装包</dt><dd>约 3.41 GiB<span>3,659,958,964 字节</span></dd></div>
               <div><dt>安装后</dt><dd>约 4.1 GiB<span>建议预留 8 GB 磁盘空间</span></dd></div>
               <div><dt>许可</dt><dd>代码 MIT<span>Breeze TTS 2 权重为非商用许可</span></dd></div>
             </dl>
             <div class="sha-row">
               <div>
                 <span class="sha-label">安装包 SHA-256</span>
-                <code class="sha-value">C03E1084465331E1CEF64EA2A26B5B3A20D5AE3F48077A6B771432AA500A0629</code>
+                <code class="sha-value">E1F2341F52F285C3F6B2501B9467464E9FAC2F1BEE0164191459CB65867A2E31</code>
               </div>
-              <button class="copy-btn" type="button" data-copy="C03E1084465331E1CEF64EA2A26B5B3A20D5AE3F48077A6B771432AA500A0629" aria-label="复制安装包 SHA-256">复制</button>
+              <button class="copy-btn" type="button" data-copy="E1F2341F52F285C3F6B2501B9467464E9FAC2F1BEE0164191459CB65867A2E31" aria-label="复制安装包 SHA-256">复制</button>
             </div>
             <p class="spec-foot">安装包未做代码签名。首次运行若出现 SmartScreen 提示，选择「更多信息 → 仍要运行」即可。</p>
           </div>
@@ -375,8 +478,8 @@
           </article>
           <article class="step reveal">
             <span class="step-num">02</span>
-            <h3>填入 DeepSeek API Key</h3>
-            <p>首次启动会弹出「连接 DeepSeek」对话框，粘贴你自己的 <code class="inline-code">sk-...</code> Key；也可以点「稍后再说」，之后在设置中填写。</p>
+            <h3>选择服务商，填入 API Key</h3>
+            <p>首次启动默认使用 DeepSeek，可粘贴你自己的 <code class="inline-code">sk-...</code> Key；也可以点「稍后再说」，在「设置 → 模型与 API」中选择 24+ 服务商、本地模型或自定义 API。Ollama、LM Studio、vLLM 等可免 Key 使用。</p>
           </article>
           <article class="step reveal">
             <span class="step-num">03</span>
@@ -384,7 +487,7 @@
             <p>等左下角显示「本地语音引擎就绪」后即可使用。打字、语音输入，或直接点「语音通话」像打电话一样开口。</p>
           </article>
         </div>
-        <p class="quickstart-foot reveal">需要 API Key？到 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com</a> 创建。对话与电脑模式会消耗你自己的 DeepSeek API 额度；语音识别与合成不联网。</p>
+        <p class="quickstart-foot reveal">使用 DeepSeek 可在 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com</a> 创建 API Key；其他服务商请按其平台指引获取。对话与电脑模式会消耗你所选服务商的 API 额度；语音识别与合成不联网。</p>
       </div>
     </section>
 
@@ -397,11 +500,19 @@
         <div class="faq reveal">
           <details class="faq-item" open>
             <summary>语聊收费吗？</summary>
-            <p>应用本身开源免费。对话与电脑模式需要联网并消耗你自己的 DeepSeek API 额度；语音识别与语音合成全部在本机完成，不产生额外费用。</p>
+            <p>应用本身开源免费。对话与电脑模式会消耗你所选服务商的 API 额度；使用本机的 Ollama、LM Studio、vLLM 或免费模型则不产生云端 API 费用。语音识别与语音合成全部在本机完成，不产生额外费用。</p>
           </details>
           <details class="faq-item">
             <summary>我的语音数据会被上传吗？</summary>
-            <p>不会。录音由本机的 SenseVoice 识别，回复由本机的 Breeze TTS 2 合成。只有对话文本会发送到你在设置里配置的 DeepSeek Base URL；电脑模式还会发送当前屏幕截图用于识别界面。</p>
+            <p>不会。录音由本机的 SenseVoice 识别，回复由本机的 Breeze TTS 2 合成。只有对话文本会发送到你在设置里配置的服务商 Base URL；电脑模式还会把当前屏幕截图发送到该接口用于识别界面。</p>
+          </details>
+          <details class="faq-item">
+            <summary>支持哪些 AI 服务商？</summary>
+            <p>内置 DeepSeek、OpenAI、Anthropic Claude、Google Gemini、xAI Grok、Groq、OpenRouter、Mistral AI、硅基流动、阿里云百炼、月之暗面 Kimi、智谱 BigModel、火山方舟、腾讯混元、MiniMax、讯飞星火、Ollama、LM Studio、vLLM 等 24+ 服务商，也支持自定义 API。OpenAI 兼容协议覆盖绝大多数服务商与中转接口，Anthropic 使用原生 Messages 协议；在「设置 → 模型与 API」中即可切换。</p>
+          </details>
+          <details class="faq-item">
+            <summary>没有 API Key 也能用吗？</summary>
+            <p>可以。Ollama、LM Studio、vLLM 等本地模型服务，以及无需鉴权的自定义接口，都可以留空 Key 直接使用。DeepSeek、OpenAI、Anthropic 等云端服务商需要填写你自己的 API Key。</p>
           </details>
           <details class="faq-item">
             <summary>为什么安装包有 3.4 GB？</summary>
@@ -409,7 +520,7 @@
           </details>
           <details class="faq-item">
             <summary>为什么 Releases 里的安装包分成两个分卷？</summary>
-            <p>GitHub Release 的单个附件上限是 2 GB，而 VoiceChat 2.0.1 的安装包约 3.41 GiB，因此发布为 <code class="inline-code">VoiceChat-Setup-2.0.1.exe.001</code> 与 <code class="inline-code">.002</code> 两个分卷。把两个分卷与 <code class="inline-code">Join-VoiceChat-Installer.ps1</code> 放在同一文件夹，执行 <code class="inline-code">powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1</code>，脚本会合并出完整安装包并校验 SHA-256。</p>
+            <p>GitHub Release 的单个附件上限是 2 GB，而 VoiceChat 2.1.0 的安装包约 3.41 GiB，因此发布为 <code class="inline-code">VoiceChat-Setup-2.1.0.exe.001</code> 与 <code class="inline-code">.002</code> 两个分卷。把两个分卷与 <code class="inline-code">Join-VoiceChat-Installer.ps1</code> 放在同一文件夹，执行 <code class="inline-code">powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1</code>，脚本会合并出完整安装包并校验 SHA-256。</p>
           </details>
           <details class="faq-item">
             <summary>没有独立显卡可以吗？</summary>
@@ -478,7 +589,8 @@
         <div>
           <h3>相关</h3>
           <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">获取 DeepSeek API Key</a>
-          <a href="https://api-docs.deepseek.com/zh-cn" target="_blank" rel="noopener">DeepSeek API 文档</a>
+          <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">OpenAI API Keys</a>
+          <a href="https://console.anthropic.com/" target="_blank" rel="noopener">Anthropic Console</a>
           <a href="https://github.com/HoppouAI/Breeze-TTS-2.cpp" target="_blank" rel="noopener">Breeze TTS 2 运行时</a>
         </div>
       </div>

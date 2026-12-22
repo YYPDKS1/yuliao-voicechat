@@ -1,8 +1,8 @@
 {
   "name": "yuliao-voicechat",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "private": true,
-  "description": "语聊 — DeepSeek 流式对话 + 本地 SenseVoice 语音识别 + Breeze TTS 2 固定音色语音合成 + 随时打断的沉浸式语音通话 + 看屏幕与电脑模式",
+  "description": "语聊 — 支持 DeepSeek、OpenAI、Claude 等 24+ 服务商与自定义 API 的语音聊天桌面应用 + 本地 SenseVoice 语音识别 + Breeze TTS 2 固定音色语音合成 + 随时打断的沉浸式语音通话 + 看屏幕与电脑模式",
   "author": "VoiceChat",
   "license": "MIT",
   "type": "module",

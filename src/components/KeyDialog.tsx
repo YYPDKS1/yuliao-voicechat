@@ -7,12 +7,26 @@ interface KeyDialogProps {
   saving: boolean;
   hint?: string;
   error?: string | null;
+  providerName?: string;
+  keyUrl?: string;
+  placeholder?: string;
   onSave: (apiKey: string) => void;
   onClose: () => void;
   onOpenSettings: () => void;
 }
 
-export function KeyDialog({ open, saving, hint, error, onSave, onClose, onOpenSettings }: KeyDialogProps) {
+export function KeyDialog({
+  open,
+  saving,
+  hint,
+  error,
+  providerName = 'AI 服务',
+  keyUrl,
+  placeholder = 'sk-...',
+  onSave,
+  onClose,
+  onOpenSettings,
+}: KeyDialogProps) {
   const [value, setValue] = useState('');
   const [visible, setVisible] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -37,6 +51,7 @@ export function KeyDialog({ open, saving, hint, error, onSave, onClose, onOpenSe
   if (!open) return null;
 
   const canSave = value.trim().length > 0 && !saving;
+  const keyLabel = providerName.endsWith('API') ? `${providerName} Key` : `${providerName} API Key`;
   const submit = () => {
     if (canSave) onSave(value.trim());
   };
@@ -49,8 +64,8 @@ export function KeyDialog({ open, saving, hint, error, onSave, onClose, onOpenSe
         </button>
         <div className="key-dialog-head">
           <Logo size={40} />
-          <h2 id="key-dialog-title">连接 DeepSeek</h2>
-          <p>输入你的 DeepSeek API Key 即可开始对话。Key 只保存在本机配置文件中，不会发送给其他服务。</p>
+          <h2 id="key-dialog-title">连接 {providerName}</h2>
+          <p>输入你的 {keyLabel} 即可开始对话。Key 只保存在本机配置文件中，不会发送给其他服务。</p>
         </div>
 
         {hint && (
@@ -61,14 +76,14 @@ export function KeyDialog({ open, saving, hint, error, onSave, onClose, onOpenSe
         )}
 
         <div className="field">
-          <label htmlFor="key-dialog-input">DeepSeek API Key</label>
+          <label htmlFor="key-dialog-input">{keyLabel}</label>
           <div className="input-wrap">
             <input
               id="key-dialog-input"
               ref={inputRef}
               type={visible ? 'text' : 'password'}
               value={value}
-              placeholder="sk-..."
+              placeholder={placeholder}
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => setValue(e.target.value)}
@@ -94,18 +109,21 @@ export function KeyDialog({ open, saving, hint, error, onSave, onClose, onOpenSe
         {error && <div className="form-error">{error}</div>}
 
         <div className="key-dialog-links">
-          <button
-            type="button"
-            className="link-btn"
-            onClick={() => {
-              const url = 'https://platform.deepseek.com/api_keys';
-              if (window.voiceChat?.openExternal) void window.voiceChat.openExternal(url);
-              else window.open(url, '_blank', 'noopener,noreferrer');
-            }}
-          >
-            获取 DeepSeek API Key
-            <ExternalLink size={13} strokeWidth={1.9} />
-          </button>
+          {keyUrl ? (
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                if (window.voiceChat?.openExternal) void window.voiceChat.openExternal(keyUrl);
+                else window.open(keyUrl, '_blank', 'noopener,noreferrer');
+              }}
+            >
+              获取 {keyLabel}
+              <ExternalLink size={13} strokeWidth={1.9} />
+            </button>
+          ) : (
+            <span />
+          )}
           <button type="button" className="link-btn" onClick={onOpenSettings} disabled={saving}>
             更多设置
           </button>

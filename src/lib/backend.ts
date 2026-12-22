@@ -2,7 +2,9 @@ import type {
   BackendConfig,
   BackendInfo,
   ConfigResponse,
+  ConnectionTestResponse,
   HealthResponse,
+  ModelListResponse,
   WSMessage,
 } from '../types';
 
@@ -19,6 +21,7 @@ export class ApiError extends Error {
 
 type EventHandler = (msg: WSMessage) => void;
 type ConnectionHandler = (connected: boolean) => void;
+type ConfigDraft = Partial<BackendConfig> & { api_key?: string; clear_api_key?: boolean };
 
 async function parseError(res: Response): Promise<ApiError> {
   let message = `请求失败（${res.status}）`;
@@ -173,8 +176,19 @@ export class BackendClient {
     return this.requestWav('/api/tts', body);
   }
 
-  async testDeepSeek(draft: Partial<BackendConfig> & { api_key?: string }): Promise<{ ok: boolean; message: string; model?: string; code?: string }> {
-    return this.request('/api/test/deepseek', {
+  async testConnection(draft: ConfigDraft): Promise<ConnectionTestResponse> {
+    return this.request('/api/test/connection', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+    });
+  }
+
+  async testDeepSeek(draft: ConfigDraft): Promise<ConnectionTestResponse> {
+    return this.testConnection(draft);
+  }
+
+  async listModels(draft: ConfigDraft): Promise<ModelListResponse> {
+    return this.request('/api/models', {
       method: 'POST',
       body: JSON.stringify(draft),
     });

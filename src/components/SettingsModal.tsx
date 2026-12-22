@@ -21,7 +21,18 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type { BackendConfig, BackendInfo, ConfigResponse, ModelPreset, Theme, VoiceOption, VoiceStyle } from '../types';
+import type {
+  ApiProtocol,
+  ApiProvider,
+  BackendConfig,
+  BackendInfo,
+  ConfigResponse,
+  FetchedModel,
+  ModelPreset,
+  Theme,
+  VoiceOption,
+  VoiceStyle,
+} from '../types';
 import { backend } from '../lib/backend';
 import { getAudioContext } from '../lib/audio';
 import { findPreset, formatDuration, languageLabel } from '../lib/format';
@@ -36,6 +47,7 @@ interface SettingsModalProps {
   voices: VoiceOption[];
   voiceStyles: VoiceStyle[];
   presets: ModelPreset[];
+  apiProviders: ApiProvider[];
   defaultSystemPrompt: string;
   backendInfo: BackendInfo | null;
   appVersion: string;
@@ -86,6 +98,7 @@ export function SettingsModal(props: SettingsModalProps) {
     voices,
     voiceStyles,
     presets,
+    apiProviders,
     defaultSystemPrompt,
     backendInfo,
     appVersion,
@@ -103,10 +116,16 @@ export function SettingsModal(props: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
 
   // ---- API / model draft
+  const [provider, setProvider] = useState(config.provider || 'deepseek');
+  const [protocol, setProtocol] = useState<ApiProtocol>(config.protocol || 'openai');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
   const [baseUrl, setBaseUrl] = useState(config.base_url);
   const [model, setModel] = useState(config.model);
+  const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
+  const [modelsState, setModelsState] = useState<{ status: 'idle' | 'loading' | 'ok' | 'warn' | 'fail'; message?: string }>({
+    status: 'idle',
+  });
   const [thinking, setThinking] = useState(config.thinking);
   const [reasoningEffort, setReasoningEffort] = useState<'high' | 'max'>(config.reasoning_effort);
   const [temperature, setTemperature] = useState(config.temperature);
@@ -159,10 +178,14 @@ export function SettingsModal(props: SettingsModalProps) {
   useEffect(() => {
     if (!open) return;
     setTab(initialTab);
+    setProvider(config.provider || 'deepseek');
+    setProtocol(config.protocol || 'openai');
     setApiKeyInput('');
     setApiKeyVisible(false);
     setBaseUrl(config.base_url);
     setModel(config.model);
+    setFetchedModels([]);
+    setModelsState({ status: 'idle' });
     setThinking(config.thinking);
     setReasoningEffort(config.reasoning_effort);
     setTemperature(config.temperature);
@@ -228,16 +251,92 @@ export function SettingsModal(props: SettingsModalProps) {
   const selectedStyle = styles.find((s) => s.id === voiceStyle) || styles[0];
   const visibleVoices = voiceFilter === 'all' ? voices : voices.filter((v) => v.gender === voiceFilter);
 
+  const fallbackProvider: ApiProvider = {
+    id: config.provider || 'deepseek',
+    name: config.provider === 'custom' ? '自定义 API' : 'API 服务',
+    group: '',
+    protocol: config.protocol || 'openai',
+    base_url: config.base_url,
+    api_key_url: '',
+    key_required: config.provider !== 'custom',
+    key_placeholder: 'sk-...',
+    desc: '',
+    default_models: [],
+  };
+  const providerList = apiProviders && apiProviders.length > 0 ? apiProviders : [fallbackProvider];
+  const currentProvider = providerList.find((p) => p.id === provider) || providerList.find((p) => p.id === 'custom') || providerList[0];
+  const isCustomProvider = provider === 'custom' || currentProvider.id === 'custom';
+  const effectiveProtocol: ApiProtocol = isCustomProvider ? protocol : currentProvider.protocol || 'openai';
+  const requiresKey = currentProvider.key_required !== false;
+  const normalizeUrl = (value: string) => value.trim().replace(/\/+$/, '');
+  const endpointChanged =
+    provider !== (config.provider || 'deepseek') ||
+    normalizeUrl(baseUrl) !== normalizeUrl(config.base_url) ||
+    effectiveProtocol !== (config.protocol || 'openai');
+  const savedKeyUsable = config.has_api_key && !endpointChanged;
+
+  const providerGroups: Array<{ group: string; items: ApiProvider[] }> = [];
+  for (const p of providerList) {
+    const groupName = p.group || '其他';
+    const existing = providerGroups.find((g) => g.group === groupName);
+    if (existing) existing.items.push(p);
+    else providerGroups.push({ group: groupName, items: [p] });
+  }
+  const suggestionModels: FetchedModel[] =
+    fetchedModels.length > 0 ? fetchedModels : (currentProvider.default_models || []).map((id) => ({ id, name: id }));
+
+  const buildDraftPayload = (): Record<string, unknown> => {
+    const payload: Record<string, unknown> = {
+      provider,
+      protocol: effectiveProtocol,
+      base_url: baseUrl.trim(),
+      model: model.trim(),
+      thinking,
+      reasoning_effort: reasoningEffort,
+      temperature,
+    };
+    if (apiKeyInput.trim()) payload.api_key = apiKeyInput.trim();
+    return payload;
+  };
+
+  const resetProviderDerivedState = () => {
+    setFetchedModels([]);
+    setModelsState({ status: 'idle' });
+    setTestState({ status: 'idle' });
+    setFormError(null);
+  };
+
+  const handleProviderChange = (nextId: string) => {
+    const next = providerList.find((p) => p.id === nextId);
+    setProvider(nextId);
+    setProtocol(next?.protocol || 'openai');
+    setBaseUrl(next?.base_url || '');
+    if (next && next.id !== 'custom') {
+      setModel((next.default_models && next.default_models[0]) || '');
+    }
+    setApiKeyInput('');
+    setApiKeyVisible(false);
+    setConfirmClearKey(false);
+    resetProviderDerivedState();
+  };
+
+  const handleProtocolChange = (next: ApiProtocol) => {
+    setProtocol(next);
+    resetProviderDerivedState();
+  };
+
   const applyPreset = (p: ModelPreset) => {
     setModel(p.model);
     setThinking(p.thinking);
     setReasoningEffort(p.reasoning_effort);
     setFormError(null);
+    setTestState({ status: 'idle' });
   };
 
   const validate = (): string | null => {
-    if (!model.trim()) return '模型名称不能为空。';
+    if (!baseUrl.trim()) return 'API Base URL 不能为空。';
     if (!/^https?:\/\//i.test(baseUrl.trim())) return 'Base URL 需要以 http:// 或 https:// 开头。';
+    if (!model.trim()) return '模型名称不能为空，请填写或点击「获取模型列表」选择。';
     if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return '温度需要在 0 到 2 之间。';
     if (!Number.isFinite(voiceSpeed) || voiceSpeed < 0.6 || voiceSpeed > 1.8) return '语速需要在 0.6 到 1.8 之间。';
     if (voiceInstruction.length > 600) return '自定义音色描述不能超过 600 个字符。';
@@ -255,6 +354,8 @@ export function SettingsModal(props: SettingsModalProps) {
     setFormError(null);
     try {
       const patch: Record<string, unknown> = {
+        provider,
+        protocol: effectiveProtocol,
         base_url: baseUrl.trim(),
         model: model.trim(),
         thinking,
@@ -276,6 +377,7 @@ export function SettingsModal(props: SettingsModalProps) {
       onSaved(resp);
       setApiKeyInput('');
       setApiKeyVisible(false);
+      setConfirmClearKey(false);
       onShowToast('设置已保存');
     } catch (e) {
       setFormError((e as Error)?.message || '保存失败，请稍后重试。');
@@ -300,18 +402,44 @@ export function SettingsModal(props: SettingsModalProps) {
     }
   };
 
+  const handleFetchModels = async () => {
+    if (!baseUrl.trim() || !/^https?:\/\//i.test(baseUrl.trim())) {
+      setModelsState({ status: 'fail', message: '请先填写正确的 API Base URL。' });
+      return;
+    }
+    setModelsState({ status: 'loading', message: '正在从服务商获取模型列表…' });
+    try {
+      const res = await backend.listModels(buildDraftPayload());
+      const list = Array.isArray(res.models) ? res.models.filter((m) => m && typeof m.id === 'string' && m.id.trim()) : [];
+      setFetchedModels(list);
+      if (res.ok) {
+        const ms = res.elapsed_ms ? ` · ${(res.elapsed_ms / 1000).toFixed(1)}s` : '';
+        setModelsState({ status: 'ok', message: `已自动获取 ${list.length} 个模型${ms}` });
+        if (!model.trim() && list.length > 0) setModel(list[0].id);
+      } else if (res.source === 'fallback' && list.length > 0) {
+        setModelsState({ status: 'warn', message: res.message || `自动获取失败，已列出 ${list.length} 个常用模型，可直接选择或手动填写。` });
+        if (!model.trim() && list.length > 0) setModel(list[0].id);
+      } else {
+        setModelsState({ status: 'fail', message: res.message || '获取模型列表失败，请检查 Key、地址或手动填写模型名。' });
+      }
+    } catch (e) {
+      setFetchedModels([]);
+      setModelsState({ status: 'fail', message: (e as Error)?.message || '获取模型列表失败，请稍后重试。' });
+    }
+  };
+
   const handleTest = async () => {
+    if (!baseUrl.trim() || !/^https?:\/\//i.test(baseUrl.trim())) {
+      setTestState({ status: 'fail', message: '请先填写正确的 API Base URL。' });
+      return;
+    }
+    if (!model.trim()) {
+      setTestState({ status: 'fail', message: '请先填写模型名称，或点击「获取模型列表」选择。' });
+      return;
+    }
     setTestState({ status: 'testing' });
     try {
-      const payload: Record<string, unknown> = {
-        base_url: baseUrl.trim(),
-        model: model.trim(),
-        thinking,
-        reasoning_effort: reasoningEffort,
-        temperature,
-      };
-      if (apiKeyInput.trim()) payload.api_key = apiKeyInput.trim();
-      const res = await backend.testDeepSeek(payload);
+      const res = await backend.testConnection(buildDraftPayload());
       setTestState({ status: res.ok ? 'ok' : 'fail', message: res.message || (res.ok ? '连接成功' : '连接失败') });
     } catch (e) {
       setTestState({ status: 'fail', message: (e as Error)?.message || '测试失败，请稍后重试。' });
@@ -411,32 +539,122 @@ export function SettingsModal(props: SettingsModalProps) {
           {tab === 'api' && (
             <>
               <section className="settings-section">
-                <div className="section-title">DeepSeek API Key</div>
-                <div className="key-status-row">
-                  <span className={`key-status ${config.has_api_key ? 'ok' : 'missing'}`}>
-                    {config.has_api_key ? `已保存 ${config.api_key_hint}` : '尚未配置 API Key'}
-                  </span>
-                  <button
-                    type="button"
-                    className="link-btn"
-                    onClick={() => {
-                      const url = 'https://platform.deepseek.com/api_keys';
-                      if (window.voiceChat?.openExternal) void window.voiceChat.openExternal(url);
-                      else window.open(url, '_blank', 'noopener,noreferrer');
-                    }}
+                <div className="section-title">API 服务商</div>
+                <div className="field">
+                  <label htmlFor="set-provider">服务商</label>
+                  <select
+                    id="set-provider"
+                    className="settings-select"
+                    value={provider}
+                    onChange={(e) => handleProviderChange(e.target.value)}
                   >
-                    获取 API Key
-                    <ExternalLink size={13} strokeWidth={1.9} />
-                  </button>
+                    {providerGroups.map((g) => (
+                      <optgroup key={g.group} label={g.group}>
+                        {g.items.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  {currentProvider.desc && <p className="field-hint provider-desc">{currentProvider.desc}</p>}
+                </div>
+                {isCustomProvider && (
+                  <div className="field">
+                    <label>接口协议</label>
+                    <div className="segmented">
+                      <button
+                        type="button"
+                        className={`segment ${effectiveProtocol === 'openai' ? 'active' : ''}`}
+                        onClick={() => handleProtocolChange('openai')}
+                      >
+                        OpenAI 兼容
+                      </button>
+                      <button
+                        type="button"
+                        className={`segment ${effectiveProtocol === 'anthropic' ? 'active' : ''}`}
+                        onClick={() => handleProtocolChange('anthropic')}
+                      >
+                        Anthropic 原生
+                      </button>
+                    </div>
+                    <p className="field-hint">OpenAI 兼容覆盖绝大多数中转与自建服务；Anthropic 原生使用 /v1/messages 协议。</p>
+                  </div>
+                )}
+                <div className="field">
+                  <div className="field-label-row">
+                    <label htmlFor="set-baseurl">API Base URL</label>
+                    <span className="protocol-badge">{effectiveProtocol === 'anthropic' ? 'Anthropic 原生' : 'OpenAI 兼容'}</span>
+                  </div>
+                  <input
+                    id="set-baseurl"
+                    type="text"
+                    value={baseUrl}
+                    spellCheck={false}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    placeholder={currentProvider.base_url || 'https://your-api-host/v1'}
+                  />
+                  <p className="field-hint">
+                    {isCustomProvider
+                      ? '填写接口根地址，会自动补全 /chat/completions 或 /v1/messages。'
+                      : '已填入官方地址；使用代理或中转服务时可自行修改。'}
+                  </p>
+                </div>
+              </section>
+
+              <section className="settings-section">
+                <div className="section-title">
+                  {currentProvider.name}
+                  {currentProvider.name.endsWith('API') ? '' : ' API'} Key{!requiresKey ? '（可选）' : ''}
+                </div>
+                <div className="key-status-row">
+                  <span className={`key-status ${savedKeyUsable || !requiresKey ? 'ok' : 'missing'}`}>
+                    {savedKeyUsable
+                      ? `已保存 ${config.api_key_hint}`
+                      : !requiresKey
+                        ? '该接口可留空 API Key'
+                        : endpointChanged && config.has_api_key
+                          ? '已切换接口，请填写新的 API Key'
+                          : '尚未配置 API Key'}
+                  </span>
+                  {currentProvider.api_key_url && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        const url = currentProvider.api_key_url;
+                        if (window.voiceChat?.openExternal) void window.voiceChat.openExternal(url);
+                        else window.open(url, '_blank', 'noopener,noreferrer');
+                      }}
+                    >
+                      {requiresKey
+                        ? '获取 API Key'
+                        : currentProvider.id === 'ollama' || currentProvider.id === 'lmstudio'
+                          ? '下载 / 了解'
+                          : '了解更多'}
+                      <ExternalLink size={13} strokeWidth={1.9} />
+                    </button>
+                  )}
                 </div>
                 <div className="input-wrap">
                   <input
                     type={apiKeyVisible ? 'text' : 'password'}
                     value={apiKeyInput}
-                    placeholder={config.has_api_key ? '已保存，如需更换请输入新的 Key（留空保持不变）' : 'sk-...'}
+                    placeholder={
+                      savedKeyUsable
+                        ? '已保存，如需更换请输入新的 Key（留空保持不变）'
+                        : requiresKey
+                          ? currentProvider.key_placeholder || 'sk-...'
+                          : currentProvider.key_placeholder || '可留空'
+                    }
                     autoComplete="off"
                     spellCheck={false}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    onChange={(e) => {
+                      setApiKeyInput(e.target.value);
+                      setConfirmClearKey(false);
+                      setTestState({ status: 'idle' });
+                    }}
                   />
                   <button
                     type="button"
@@ -448,8 +666,15 @@ export function SettingsModal(props: SettingsModalProps) {
                     {apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
-                <p className="field-hint">Key 仅保存在本机配置文件中；留空保存不会覆盖已经保存的 Key。</p>
-                {config.has_api_key && (
+                <p className="field-hint">
+                  {requiresKey
+                    ? 'Key 仅保存在本机配置文件中；同一接口留空保存会保留已保存的 Key，切换服务商或地址后需重新填写。'
+                    : '本地或自定义接口可以不填 Key；如果服务端启用了鉴权，再填写对应 Key 即可。'}
+                </p>
+                {config.has_api_key && endpointChanged && (
+                  <p className="field-hint key-switch-note">旧接口保存的 Key 不会发送到新地址；保存时未填写新 Key 会自动清除旧 Key。</p>
+                )}
+                {config.has_api_key && !endpointChanged && (
                   <div className="key-clear-row">
                     {!confirmClearKey ? (
                       <button type="button" className="link-btn link-danger" onClick={() => setConfirmClearKey(true)}>
@@ -473,59 +698,143 @@ export function SettingsModal(props: SettingsModalProps) {
               </section>
 
               <section className="settings-section">
-                <div className="section-title">模型预设</div>
-                <div className="preset-list">
-                  {presets.map((p) => {
-                    const active = activePreset?.id === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={`preset-card ${active ? 'active' : ''}`}
-                        onClick={() => applyPreset(p)}
-                      >
-                        <span className="preset-radio">{active && <Check size={12} strokeWidth={2.6} />}</span>
-                        <span className="preset-main">
-                          <span className="preset-top">
-                            <span className="preset-label">{p.label}</span>
-                            {p.thinking && (
-                              <span className="model-option-badge">
-                                <Sparkles size={10} strokeWidth={2} />
-                                思考
+                <div className="section-title">模型</div>
+                {provider === 'deepseek' && presets.length > 0 && (
+                  <div className="field">
+                    <label>DeepSeek 快捷预设</label>
+                    <div className="preset-list">
+                      {presets.map((p) => {
+                        const active = activePreset?.id === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className={`preset-card ${active ? 'active' : ''}`}
+                            onClick={() => applyPreset(p)}
+                          >
+                            <span className="preset-radio">{active && <Check size={12} strokeWidth={2.6} />}</span>
+                            <span className="preset-main">
+                              <span className="preset-top">
+                                <span className="preset-label">{p.label}</span>
+                                {p.thinking && (
+                                  <span className="model-option-badge">
+                                    <Sparkles size={10} strokeWidth={2} />
+                                    思考
+                                  </span>
+                                )}
                               </span>
-                            )}
-                          </span>
-                          <span className="preset-desc">{p.desc}</span>
-                          <span className="preset-id">{p.model}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {!activePreset && <p className="field-hint">当前为自定义模型配置，可在下方手动调整。</p>}
-              </section>
+                              <span className="preset-desc">{p.desc}</span>
+                              <span className="preset-id">{p.model}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
-              <section className="settings-section">
-                <div className="section-title">模型参数</div>
                 <div className="field">
-                  <label htmlFor="set-model">模型名称</label>
+                  <div className="field-label-row">
+                    <label htmlFor="set-model">模型名称</label>
+                    <button
+                      type="button"
+                      className="btn btn-small btn-ghost model-fetch-btn"
+                      onClick={() => void handleFetchModels()}
+                      disabled={modelsState.status === 'loading'}
+                    >
+                      {modelsState.status === 'loading' ? (
+                        <Loader2 size={13} className="spin" />
+                      ) : (
+                        <RefreshCw size={13} strokeWidth={1.9} />
+                      )}
+                      获取模型列表
+                    </button>
+                  </div>
                   <input
                     id="set-model"
                     type="text"
+                    list="model-suggestion-list"
                     value={model}
                     spellCheck={false}
-                    onChange={(e) => setModel(e.target.value)}
-                    placeholder="deepseek-v4-flash"
+                    onChange={(e) => {
+                      setModel(e.target.value);
+                      setTestState({ status: 'idle' });
+                    }}
+                    placeholder={suggestionModels[0]?.id || '例如 gpt-4o / claude-sonnet-4-5'}
                   />
-                  <p className="field-hint">官方当前推荐：deepseek-v4-flash（快速）或 deepseek-v4-pro（更强）。</p>
+                  <datalist id="model-suggestion-list">
+                    {suggestionModels.map((m) => (
+                      <option key={m.id} value={m.id} />
+                    ))}
+                  </datalist>
+                  {fetchedModels.length > 0 && (
+                    <select
+                      className="settings-select model-picker-select"
+                      aria-label="从模型列表中选择"
+                      value={fetchedModels.some((m) => m.id === model.trim()) ? model.trim() : ''}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          setModel(e.target.value);
+                          setTestState({ status: 'idle' });
+                        }
+                      }}
+                    >
+                      <option value="">从已获取的 {fetchedModels.length} 个模型中选择…</option>
+                      {fetchedModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name && m.name !== m.id ? `${m.id} · ${m.name}` : m.id}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {modelsState.status !== 'idle' && (
+                    <div
+                      className={`test-result ${
+                        modelsState.status === 'ok'
+                          ? 'test-ok'
+                          : modelsState.status === 'warn'
+                            ? 'test-warn'
+                            : modelsState.status === 'fail'
+                              ? 'test-fail'
+                              : 'test-info'
+                      }`}
+                    >
+                      {modelsState.status === 'loading' ? (
+                        <Loader2 size={15} className="spin" />
+                      ) : modelsState.status === 'ok' ? (
+                        <CheckCircle2 size={15} strokeWidth={1.9} />
+                      ) : (
+                        <AlertCircle size={15} strokeWidth={1.9} />
+                      )}
+                      <span>{modelsState.message}</span>
+                    </div>
+                  )}
+                  <p className="field-hint">
+                    {provider === 'deepseek'
+                      ? '官方推荐 deepseek-flash（快速、支持看图与电脑模式）或 deepseek-v4-pro（更强推理，不支持看图）。'
+                      : isCustomProvider
+                        ? '可点击「获取模型列表」自动读取，或手动填写接口支持的模型名称。'
+                        : '可点击「获取模型列表」自动读取；也可以手动填写服务商支持的模型名称。'}
+                  </p>
                 </div>
 
                 <div className="setting-row">
                   <div className="setting-row-text">
                     <strong>深度思考</strong>
-                    <span>让模型先推理再回答，速度更慢，适合复杂问题。关闭时像普通聊天一样即时回复。</span>
+                    <span>
+                      {effectiveProtocol === 'anthropic'
+                        ? '开启后 Claude 会先思考再回答，适合复杂问题；电脑模式/工具调用时会自动关闭思考以保证稳定。'
+                        : '让模型先推理再回答，速度更慢，适合复杂问题；关闭时像普通聊天一样即时回复。'}
+                    </span>
                   </div>
-                  <Switch checked={thinking} onChange={setThinking} label="深度思考" />
+                  <Switch
+                    checked={thinking}
+                    onChange={(v) => {
+                      setThinking(v);
+                      setTestState({ status: 'idle' });
+                    }}
+                    label="深度思考"
+                  />
                 </div>
 
                 {thinking && (
@@ -543,6 +852,9 @@ export function SettingsModal(props: SettingsModalProps) {
                         </button>
                       ))}
                     </div>
+                    {effectiveProtocol !== 'anthropic' && provider !== 'deepseek' && (
+                      <p className="field-hint">部分服务商的推理强度由模型自身控制，这里主要对 DeepSeek 等兼容接口生效。</p>
+                    )}
                   </div>
                 )}
 
@@ -565,19 +877,7 @@ export function SettingsModal(props: SettingsModalProps) {
                     <span>1 · 均衡</span>
                     <span>2 · 更发散</span>
                   </div>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="set-baseurl">API Base URL</label>
-                  <input
-                    id="set-baseurl"
-                    type="text"
-                    value={baseUrl}
-                    spellCheck={false}
-                    onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder="https://api.deepseek.com"
-                  />
-                  <p className="field-hint">一般无需修改；使用兼容 OpenAI 协议的代理服务时再填写。</p>
+                  {effectiveProtocol === 'anthropic' && <p className="field-hint">Anthropic 原生协议的温度上限为 1.0，超出时按 1.0 发送。</p>}
                 </div>
 
                 <div className="field">
@@ -604,7 +904,7 @@ export function SettingsModal(props: SettingsModalProps) {
                     {testState.status === 'testing' ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} strokeWidth={1.8} />}
                     测试连接
                   </button>
-                  <span className="field-hint">使用当前填写的配置测试，不会自动保存。</span>
+                  <span className="field-hint">使用当前填写的服务商、地址、Key 与模型测试对话，不会自动保存。</span>
                 </div>
                 {testState.status === 'ok' && (
                   <div className="test-result test-ok">
@@ -968,24 +1268,26 @@ export function SettingsModal(props: SettingsModalProps) {
                     </div>
                   </div>
                   <p>
-                    一款简约黑白风格的语音聊天桌面应用：对接 DeepSeek 进行流式对话，语音识别（SenseVoice）与语音合成（Breeze TTS 2）模型随安装包内置，完全在本机离线运行。
+                    一款简约黑白风格的语音聊天桌面应用：支持 DeepSeek、OpenAI、Anthropic Claude、Gemini、OpenRouter、硅基流动等 20+ 服务商及自定义 API，语音识别（SenseVoice）与语音合成（Breeze TTS 2）模型随安装包内置，完全在本机离线运行。
                   </p>
                   <p className="about-note">
-                    对话功能需要联网并消耗你自己的 DeepSeek API 额度；打开设置或日志目录仅影响本机文件。
+                    对话功能需要联网并消耗所选服务商的 API 额度；本地语音识别与朗读不消耗网络或额度。
                   </p>
                   <div className="about-links">
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => {
-                        const url = 'https://api-docs.deepseek.com/zh-cn';
-                        if (window.voiceChat?.openExternal) void window.voiceChat.openExternal(url);
-                        else window.open(url, '_blank', 'noopener,noreferrer');
-                      }}
-                    >
-                      DeepSeek 官方文档
-                      <ExternalLink size={13} strokeWidth={1.9} />
-                    </button>
+                    {provider === 'deepseek' && (
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() => {
+                          const url = 'https://api-docs.deepseek.com/zh-cn';
+                          if (window.voiceChat?.openExternal) void window.voiceChat.openExternal(url);
+                          else window.open(url, '_blank', 'noopener,noreferrer');
+                        }}
+                      >
+                        DeepSeek 官方文档
+                        <ExternalLink size={13} strokeWidth={1.9} />
+                      </button>
+                    )}
                     <span className="about-env">{backendInfo?.isPackaged ? '安装版' : '开发版'}</span>
                   </div>
                 </div>

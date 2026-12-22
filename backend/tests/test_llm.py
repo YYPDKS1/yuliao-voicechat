@@ -42,10 +42,11 @@ def test_payload_thinking_mode():
 
 
 def test_payload_omits_deepseek_fields_for_other_endpoints():
-    cfg = make_cfg(base_url="http://localhost:1234/v1", model="qwen3", thinking=True)
+    cfg = make_cfg(provider="custom", protocol="openai", base_url="http://localhost:1234/v1", model="qwen3", thinking=True)
     payload = build_payload([{"role": "user", "content": "hi"}], cfg)
     assert "thinking" not in payload
     assert "stream_options" not in payload
+    assert "reasoning_effort" not in payload
 
 
 def test_payload_rejects_empty_messages():

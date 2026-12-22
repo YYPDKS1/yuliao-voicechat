@@ -11,7 +11,16 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-APP_VERSION = "2.0.1"
+from providers import (
+    CUSTOM_PROVIDER_ID,
+    DEFAULT_PROVIDER_ID,
+    PROVIDER_BY_ID,
+    normalize_protocol,
+    provider_by_id,
+    public_providers,
+)
+
+APP_VERSION = "2.1.0"
 
 DEFAULT_SYSTEM_PROMPT = (
     "你是一个温暖、自然、简洁的语音助手。请优先用口语化的方式直接回答，"
@@ -213,6 +222,8 @@ MODEL_PRESETS = [
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "api_key": "",
+    "provider": DEFAULT_PROVIDER_ID,
+    "protocol": "openai",
     "base_url": "https://api.deepseek.com",
     "model": "deepseek-flash",
     "thinking": False,
@@ -316,6 +327,18 @@ class ConfigStore:
                 for key in DEFAULT_CONFIG:
                     if key in raw:
                         merged[key] = raw[key]
+                # Legacy configs (before multi-provider support) had no provider
+                # field.  Infer it from the saved endpoint so custom proxies keep
+                # working as custom OpenAI-compatible endpoints.
+                if "provider" not in raw:
+                    base = str(merged.get("base_url") or "").lower()
+                    if base and "deepseek" not in base:
+                        merged["provider"] = CUSTOM_PROVIDER_ID
+                        if "protocol" not in raw:
+                            merged["protocol"] = "anthropic" if "anthropic" in base else "openai"
+                    else:
+                        merged["provider"] = DEFAULT_PROVIDER_ID
+                        merged["protocol"] = "openai"
                 self._config = self._validate_full(merged)
             else:
                 self._config = copy.deepcopy(DEFAULT_CONFIG)
@@ -331,15 +354,28 @@ class ConfigStore:
         out = copy.deepcopy(DEFAULT_CONFIG)
         key = cfg.get("api_key", "")
         out["api_key"] = key.strip() if isinstance(key, str) else ""
+        provider_raw = cfg.get("provider")
+        provider = provider_by_id(provider_raw)
+        if provider is None:
+            provider = PROVIDER_BY_ID[DEFAULT_PROVIDER_ID]
+        out["provider"] = provider["id"]
+        if provider["id"] == CUSTOM_PROVIDER_ID:
+            out["protocol"] = normalize_protocol(cfg.get("protocol")) or "openai"
+        else:
+            out["protocol"] = str(provider["protocol"])
         base_url = cfg.get("base_url", out["base_url"])
         if isinstance(base_url, str) and base_url.strip():
             out["base_url"] = base_url.strip().rstrip("/")
+        elif provider["id"] != CUSTOM_PROVIDER_ID:
+            out["base_url"] = str(provider["base_url"])
+        else:
+            out["base_url"] = ""
         model = cfg.get("model", out["model"])
         if isinstance(model, str) and model.strip():
             model_s = model.strip()[:100]
-            # Seamless migration: the old Flash alias now maps to the official
-            # vision-capable `deepseek-flash` id.
-            if model_s == "deepseek-v4-flash":
+            # Seamless migration: the old DeepSeek Flash alias now maps to the
+            # official vision-capable `deepseek-flash` id.
+            if out["provider"] == DEFAULT_PROVIDER_ID and model_s == "deepseek-v4-flash":
                 model_s = "deepseek-flash"
             out["model"] = model_s
         out["thinking"] = bool(cfg.get("thinking", out["thinking"]))
@@ -381,6 +417,18 @@ class ConfigStore:
             key = key.strip()
             if key:
                 clean["api_key"] = key
+        if "provider" in patch:
+            if not isinstance(patch["provider"], str):
+                raise ConfigError("API 服务商格式错误")
+            prov = provider_by_id(patch["provider"])
+            if prov is None:
+                raise ConfigError("不支持的 API 服务商")
+            clean["provider"] = str(prov["id"])
+        if "protocol" in patch:
+            proto = normalize_protocol(patch["protocol"])
+            if proto is None:
+                raise ConfigError("接口协议只支持 openai 或 anthropic")
+            clean["protocol"] = proto
         if "base_url" in patch:
             url = str(patch["base_url"]).strip().rstrip("/")
             parsed = urlparse(url)
@@ -452,6 +500,7 @@ class ConfigStore:
             "voices": VOICES,
             "voice_styles": VOICE_STYLES,
             "model_presets": MODEL_PRESETS,
+            "api_providers": public_providers(),
             "default_system_prompt": DEFAULT_SYSTEM_PROMPT,
             "version": APP_VERSION,
         }
@@ -459,6 +508,25 @@ class ConfigStore:
     def update(self, patch: dict[str, Any]) -> dict[str, Any]:
         clean = self._validate_patch(patch)
         with self._lock:
+            old = self._config
+            old_provider = str(old.get("provider") or DEFAULT_PROVIDER_ID)
+            old_base = str(old.get("base_url") or "").rstrip("/")
+            new_provider = str(clean.get("provider") or old_provider)
+            if "provider" in clean and new_provider != old_provider and "base_url" not in clean:
+                prov = provider_by_id(new_provider)
+                if prov and prov.get("base_url"):
+                    clean["base_url"] = str(prov["base_url"])
+            prov_meta = provider_by_id(new_provider)
+            if new_provider != CUSTOM_PROVIDER_ID and prov_meta is not None:
+                clean["protocol"] = str(prov_meta["protocol"])
+            elif "protocol" not in clean:
+                protocol = normalize_protocol(old.get("protocol")) or "openai"
+                clean["protocol"] = protocol
+            new_base = str(clean.get("base_url", old_base)).rstrip("/")
+            endpoint_changed = new_provider != old_provider or new_base != old_base
+            if endpoint_changed and "api_key" not in clean and patch.get("clear_api_key") is not True:
+                # Never silently reuse an API key belonging to another endpoint.
+                clean["api_key"] = ""
             self._config.update(clean)
             self._config = self._validate_full(self._config)
             self._save_locked()

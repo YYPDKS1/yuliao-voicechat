@@ -62,6 +62,8 @@ function seedConfig(dataDir, overrides = {}) {
     JSON.stringify(
       {
         api_key: 'sk-e2e-test-key-9876',
+        provider: 'deepseek',
+        protocol: 'openai',
         base_url: `http://127.0.0.1:${mockPort}`,
         model: 'deepseek-flash',
         thinking: false,
@@ -632,6 +634,127 @@ async function main() {
       await shot(page, '09-settings-general.png');
       await page.locator('.modal-close-inline').click();
       await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+    });
+
+    await step('多服务商：自定义 API、协议切换、自动获取模型列表、测试连接与免 Key 对话', async () => {
+      await page.locator('.foot-btn').click();
+      await page.waitForSelector('.settings-modal', { timeout: 5000 });
+      // DeepSeek provider catalog is populated from the backend.
+      const providerOptions = await page.locator('#set-provider option').allInnerTexts();
+      assert.ok(providerOptions.length >= 20, `expected many providers, got ${providerOptions.length}`);
+      assert.ok(providerOptions.some((t) => /Anthropic Claude/.test(t)));
+      assert.ok(providerOptions.some((t) => /Ollama/.test(t)));
+
+      await page.locator('#set-provider').selectOption('custom');
+      assert.match(await page.locator('.protocol-badge').innerText(), /OpenAI 兼容/);
+      assert.equal(await page.locator('.key-status.ok').count(), 1);
+      assert.match(await page.locator('.key-status').innerText(), /可留空/);
+      // Custom endpoints can switch between OpenAI-compatible and native Anthropic protocols.
+      await page.locator('.settings-body .segment', { hasText: 'Anthropic 原生' }).click();
+      assert.match(await page.locator('.protocol-badge').innerText(), /Anthropic 原生/);
+      await page.locator('.settings-body .segment', { hasText: 'OpenAI 兼容' }).click();
+      assert.match(await page.locator('.protocol-badge').innerText(), /OpenAI 兼容/);
+
+      await page.locator('#set-baseurl').fill(`http://127.0.0.1:${mockPort}`);
+      await page.locator('#set-model').fill('');
+      await page.locator('.model-fetch-btn').click();
+      await page.waitForSelector('.test-result.test-ok', { timeout: 10000 });
+      const modelsText = await page.locator('.test-result.test-ok').first().innerText();
+      console.log('  fetched models:', JSON.stringify(modelsText));
+      assert.match(modelsText, /已自动获取 3 个模型/);
+      await page.waitForSelector('.model-picker-select', { timeout: 3000 });
+      const modelOptions = await page.locator('.model-picker-select option').allInnerTexts();
+      assert.deepEqual(modelOptions.slice(1), ['deepseek-flash', 'deepseek-v4-pro', 'mock-chat-extra']);
+      await page.locator('.model-picker-select').selectOption('mock-chat-extra');
+      assert.equal(await page.locator('#set-model').inputValue(), 'mock-chat-extra');
+
+      await page.getByRole('button', { name: /测试连接/ }).click();
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.test-result.test-ok')).some((el) => (el.textContent || '').includes('连接成功')),
+        null,
+        { timeout: 10000 },
+      );
+      const customTestText = await page.locator('.test-result.test-ok').last().innerText();
+      assert.match(customTestText, /连接成功 · mock-chat-extra/);
+      await page.locator('#set-model').scrollIntoViewIfNeeded();
+      await sleep(250);
+      await shot(page, '07b-settings-provider-custom.png');
+
+      await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/api/config') && r.request().method() === 'PUT'),
+        page.locator('.settings-foot .btn-primary').click(),
+      ]);
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('设置已保存')),
+        null,
+        { timeout: 5000 },
+      );
+      await page.locator('.modal-close-inline').click();
+      await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+      await page.waitForFunction(
+        () => document.querySelector('.model-trigger-label')?.textContent === 'mock-chat-extra',
+        null,
+        { timeout: 5000 },
+      );
+      await page.locator('.model-trigger').click();
+      await page.waitForSelector('.model-dropdown', { timeout: 3000 });
+      assert.match(await page.locator('.model-dropdown').innerText(), /自定义 API · 当前模型/);
+      assert.match(await page.locator('.model-dropdown').innerText(), /模型与 API 设置/);
+      await sleep(200);
+      await shot(page, '07c-model-menu-custom.png');
+      await page.locator('.model-trigger').click();
+
+      // A keyless custom provider must not be blocked by the API-key dialog.
+      const assistantsBefore = await page.locator('.msg-assistant').count();
+      await sendText(page, '简短测试自定义接口');
+      await page.waitForFunction(
+        () => {
+          const els = document.querySelectorAll('.msg-assistant .markdown-body');
+          const el = els[els.length - 1];
+          return (el?.textContent || '').includes('好的，这是简短回复。');
+        },
+        null,
+        { timeout: 10000 },
+      );
+      await waitStreamDone(page);
+      assert.equal(await page.locator('.msg-assistant').count(), assistantsBefore + 1);
+      assert.equal(await page.locator('.key-dialog').count(), 0);
+
+      // Restore DeepSeek with key and verify fetching models / test connection again.
+      await page.locator('.foot-btn').click();
+      await page.waitForSelector('.settings-modal', { timeout: 5000 });
+      await page.locator('#set-provider').selectOption('deepseek');
+      assert.match(await page.locator('.key-status.missing').innerText(), /尚未配置/);
+      await page.locator('#set-baseurl').fill(`http://127.0.0.1:${mockPort}`);
+      await page.locator('.settings-section:has(.key-status-row) input').first().fill('sk-e2e-test-key-9876');
+      await page.locator('#set-model').fill('deepseek-flash');
+      await page.locator('.model-fetch-btn').click();
+      await page.waitForSelector('.test-result.test-ok', { timeout: 10000 });
+      assert.match(await page.locator('.test-result.test-ok').first().innerText(), /已自动获取 3 个模型/);
+      await page.locator('.model-picker-select').selectOption('deepseek-flash');
+      await page.getByRole('button', { name: /测试连接/ }).click();
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.test-result.test-ok')).some((el) => (el.textContent || '').includes('连接成功')),
+        null,
+        { timeout: 10000 },
+      );
+      assert.match(await page.locator('.test-result.test-ok').last().innerText(), /连接成功 · deepseek-flash/);
+      await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/api/config') && r.request().method() === 'PUT'),
+        page.locator('.settings-foot .btn-primary').click(),
+      ]);
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('设置已保存')),
+        null,
+        { timeout: 5000 },
+      );
+      await page.locator('.modal-close-inline').click();
+      await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+      await page.waitForFunction(
+        () => document.querySelector('.model-trigger-label')?.textContent === 'DeepSeek V4.1 Flash',
+        null,
+        { timeout: 5000 },
+      );
     });
 
     await step('深色主题与空状态', async () => {

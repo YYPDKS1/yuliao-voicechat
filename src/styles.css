@@ -2457,6 +2457,71 @@ input[type="range"]:focus-visible {
   color: var(--danger);
 }
 
+.test-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.test-info {
+  background: var(--bg-subtle);
+  color: var(--text-2);
+}
+
+.settings-select {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13.5px;
+  outline: none;
+  transition: border-color 0.14s, box-shadow 0.14s;
+}
+
+.settings-select:focus {
+  border-color: var(--text-2);
+  box-shadow: 0 0 0 3px var(--focus-soft);
+}
+
+.settings-select option,
+.settings-select optgroup {
+  background: var(--bg-elev);
+  color: var(--text);
+}
+
+.protocol-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--text-2);
+}
+
+.provider-desc {
+  color: var(--text-2);
+}
+
+.key-switch-note {
+  margin-top: 6px;
+  color: var(--warn);
+}
+
+.model-fetch-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.model-picker-select {
+  margin-top: 2px;
+}
+
 .engine-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

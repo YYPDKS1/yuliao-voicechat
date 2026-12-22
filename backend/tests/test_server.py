@@ -343,3 +343,172 @@ def test_ws_chat_error_event(tmp_path: Path):
             e2 = ws.receive_json()
             assert e1["type"] == "chat_start"
             assert e2["type"] == "chat_error" and e2["code"] == "auth_error"
+
+
+def test_config_exposes_api_provider_catalog(tmp_path: Path):
+    app, store, _ = make_app(tmp_path)
+    with TestClient(app) as client:
+        body = client.get("/api/config", headers={"X-App-Token": "secret"}).json()
+    assert body["config"]["provider"] == "deepseek"
+    assert body["config"]["protocol"] == "openai"
+    providers = body["api_providers"]
+    ids = {p["id"] for p in providers}
+    assert {"deepseek", "openai", "anthropic", "gemini", "openrouter", "siliconflow", "ollama", "custom"} <= ids
+    anthropic = next(p for p in providers if p["id"] == "anthropic")
+    assert anthropic["protocol"] == "anthropic" and anthropic["base_url"] == "https://api.anthropic.com"
+    assert all("api_key" not in p for p in providers)
+
+
+def test_models_endpoint_fetch_and_key_safety(tmp_path: Path):
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "GET" and request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "deepseek-v4-mini"}, {"id": "deepseek-flash"}]})
+        return httpx.Response(404)
+
+    app, store, _ = make_app(tmp_path, handler=handler)
+    headers = {"X-App-Token": "secret"}
+    with TestClient(app) as client:
+        client.put("/api/config", headers=headers, json={"api_key": "sk-saved-key"})
+        r = client.post(
+            "/api/models",
+            headers=headers,
+            json={"provider": "deepseek", "protocol": "openai", "base_url": "https://api.deepseek.com", "model": "deepseek-flash"},
+        )
+        data = r.json()
+        assert data["ok"] is True and data["source"] == "api"
+        assert [m["id"] for m in data["models"]] == ["deepseek-flash", "deepseek-v4-mini"]
+        assert str(requests[0].url) == "https://api.deepseek.com/models"
+        assert requests[0].headers.get("authorization") == "Bearer sk-saved-key"
+
+        # A draft pointing at another host must not receive the saved DeepSeek key.
+        before = len(requests)
+        r = client.post(
+            "/api/models",
+            headers=headers,
+            json={"provider": "custom", "protocol": "openai", "base_url": "https://evil.example/v1", "model": "x"},
+        )
+        assert r.json()["ok"] is True  # custom endpoints may be keyless (local servers)
+        assert len(requests) == before + 1
+        assert str(requests[-1].url) == "https://evil.example/v1/models"
+        assert "authorization" not in requests[-1].headers
+
+        # A provider that requires a key fails locally instead of borrowing the saved one.
+        before = len(requests)
+        r = client.post(
+            "/api/models",
+            headers=headers,
+            json={"provider": "groq", "protocol": "openai", "base_url": "https://evil.example/v1", "model": "llama3-70b"},
+        )
+        data = r.json()
+        assert data["ok"] is False and data["code"] == "no_api_key" and data["source"] == "none"
+        assert len(requests) == before
+
+        # An explicitly typed draft key is used for the draft endpoint.
+        r = client.post(
+            "/api/models",
+            headers=headers,
+            json={
+                "provider": "custom",
+                "protocol": "openai",
+                "base_url": "https://proxy.example/v1",
+                "model": "x",
+                "api_key": "sk-draft-key",
+            },
+        )
+        assert r.json()["ok"] is True
+        assert len(requests) == before + 1
+        assert str(requests[-1].url) == "https://proxy.example/v1/models"
+        assert requests[-1].headers.get("authorization") == "Bearer sk-draft-key"
+
+
+def test_models_endpoint_falls_back_to_known_models(tmp_path: Path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": {"message": "not found"}})
+
+    app, store, _ = make_app(tmp_path, handler=handler)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/models",
+            headers={"X-App-Token": "secret"},
+            json={
+                "provider": "perplexity",
+                "protocol": "openai",
+                "base_url": "https://api.perplexity.ai",
+                "model": "sonar",
+                "api_key": "pplx-draft",
+            },
+        )
+        data = r.json()
+        assert data["ok"] is False and data["source"] == "fallback"
+        assert [m["id"] for m in data["models"]] == ["sonar", "sonar-pro"]
+        assert "常用模型" in data["message"]
+
+
+def test_connection_endpoint_multi_protocol_and_saved_models(tmp_path: Path):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.method == "GET" and request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "gpt-4o"}, {"id": "gpt-4o-mini"}]})
+        body = json.loads(request.content)
+        return httpx.Response(200, json={"model": body.get("model")})
+
+    app, store, _ = make_app(tmp_path, handler=handler)
+    headers = {"X-App-Token": "secret"}
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/test/connection",
+            headers=headers,
+            json={
+                "provider": "openai",
+                "protocol": "openai",
+                "base_url": "https://api.openai.com/v1",
+                "model": "gpt-4o",
+                "api_key": "sk-openai-draft",
+            },
+        )
+        assert r.json()["ok"] is True and r.json()["model"] == "gpt-4o"
+        openai_req = seen[-1]
+        assert str(openai_req.url) == "https://api.openai.com/v1/chat/completions"
+        assert openai_req.headers.get("authorization") == "Bearer sk-openai-draft"
+        openai_body = json.loads(openai_req.content)
+        assert "thinking" not in openai_body
+
+        r = client.post(
+            "/api/test/connection",
+            headers=headers,
+            json={
+                "provider": "anthropic",
+                "protocol": "anthropic",
+                "base_url": "https://api.anthropic.com",
+                "model": "claude-sonnet-4-5",
+                "api_key": "sk-ant-draft",
+            },
+        )
+        assert r.json()["ok"] is True and r.json()["model"] == "claude-sonnet-4-5"
+        ant_req = seen[-1]
+        assert str(ant_req.url) == "https://api.anthropic.com/v1/messages"
+        assert ant_req.headers.get("x-api-key") == "sk-ant-draft"
+        assert ant_req.headers.get("anthropic-version") == "2023-06-01"
+        assert "authorization" not in ant_req.headers
+
+        # GET /api/models uses the saved provider/key for the saved endpoint.
+        client.put(
+            "/api/config",
+            headers=headers,
+            json={
+                "provider": "openai",
+                "base_url": "https://api.openai.com/v1",
+                "model": "gpt-4o",
+                "api_key": "sk-saved-openai",
+            },
+        )
+        r = client.get("/api/models", headers=headers)
+        data = r.json()
+        assert data["ok"] is True and [m["id"] for m in data["models"]] == ["gpt-4o", "gpt-4o-mini"]
+        assert str(seen[-1].url) == "https://api.openai.com/v1/models"
+        assert seen[-1].headers.get("authorization") == "Bearer sk-saved-openai"
