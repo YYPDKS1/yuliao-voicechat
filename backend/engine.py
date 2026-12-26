@@ -700,12 +700,106 @@ class SpeechEngine:
         )
         return saved_id
 
+    def ensure_reference_voice(self, voice_id: str, wav_bytes: bytes, ref_text: str) -> str:
+        """Save a user-supplied reference clip as a persistent Breeze voice.
+
+        Unlike preset anchors (synthesized from a text description), this fixes a
+        real uploaded timbre.  The `.breeze` file is written into the same ASCII
+        ``voices-dir`` so later replies, previews, calls and app restarts all reuse
+        it.  Returns the voice id Breeze actually saved.
+        """
+        if not voice_id or Path(voice_id).name != voice_id:
+            raise EngineError("自定义音色 ID 无效")
+        anchor_file = self.breeze_voices_dir / f"{voice_id}.breeze"
+        if voice_id in self._known_anchors or anchor_file.is_file():
+            self._known_anchors.add(voice_id)
+            return voice_id
+        ref_text_s = " ".join(str(ref_text or "").split())[:500]
+        if not ref_text_s:
+            raise EngineError("参考音频缺少参考文本")
+        if not wav_bytes:
+            raise EngineError("参考音频为空")
+        self.wait_tts()
+        if not self._acquire_tts_slot(None):
+            raise EngineError("语音合成引擎正忙，请稍后再试")
+        try:
+            base_url = self._breeze_url
+            if not base_url:
+                raise EngineError("本地语音合成引擎尚未就绪")
+            if anchor_file.is_file():
+                self._known_anchors.add(voice_id)
+                return voice_id
+            logger.info("Creating reference voice anchor %s", voice_id)
+            timeout = httpx.Timeout(connect=10.0, read=180.0, write=60.0, pool=10.0)
+            with httpx.Client(timeout=timeout) as client:
+                resp = client.post(
+                    f"{base_url}/v1/voices",
+                    files={"ref_audio": (f"{voice_id}.wav", wav_bytes, "audio/wav")},
+                    data={
+                        "ref_text": ref_text_s,
+                        "name": voice_id,
+                        "description": "VoiceChat 本地参考音频克隆音色",
+                    },
+                )
+            if resp.status_code not in (200, 201):
+                detail = ""
+                try:
+                    payload = resp.json()
+                    if isinstance(payload, dict):
+                        detail = str(payload.get("error") or payload.get("detail") or "")
+                except Exception:
+                    detail = resp.text[:300].strip()
+                suffix = f"：{detail}" if detail else ""
+                raise EngineError(f"保存参考音色失败（HTTP {resp.status_code}）{suffix}")
+            try:
+                payload = resp.json()
+            except Exception:
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            saved_id = str(payload.get("id") or voice_id)
+            if payload.get("saved") is False:
+                raise EngineError("保存参考音色失败：服务端未持久化")
+            self._known_anchors.add(voice_id)
+            self._known_anchors.add(saved_id)
+            logger.info(
+                "Reference voice anchor ready: %s (%.2fs reference, %s ms encode)",
+                saved_id,
+                float(payload.get("seconds") or 0.0),
+                payload.get("encode_ms", "?"),
+            )
+            return saved_id
+        except httpx.HTTPError as exc:
+            raise EngineError(f"无法连接本地 Breeze TTS 2 引擎：{exc}") from exc
+        finally:
+            self._tts_lock.release()
+
+    def delete_reference_voice(self, anchor_id: str) -> None:
+        """Best-effort removal of a saved custom voice anchor from disk + Breeze."""
+        anchor = str(anchor_id or "").strip()
+        if not anchor or Path(anchor).name != anchor:
+            return
+        self._known_anchors.discard(anchor)
+        anchor_file = self.breeze_voices_dir / f"{anchor}.breeze"
+        try:
+            anchor_file.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Could not delete anchor file %s: %s", anchor_file, exc)
+        base_url = self._breeze_url
+        if base_url:
+            try:
+                with httpx.Client(timeout=httpx.Timeout(connect=3.0, read=8.0, write=5.0, pool=3.0)) as client:
+                    client.delete(f"{base_url}/v1/voices/{anchor}")
+            except Exception:
+                pass
+
     def _synthesize_stream(
         self,
         cleaned_text: str,
         base_instruction: str,
         direction: str,
         cancel_event: threading.Event | None = None,
+        anchor_override: str | None = None,
     ) -> Iterator[tuple[bytes, int]]:
         self.wait_tts()
         if not self._acquire_tts_slot(cancel_event):
@@ -718,13 +812,21 @@ class SpeechEngine:
                 return
 
             anchor_id: str | None = None
-            try:
-                anchor_id = self._ensure_voice_anchor(base_url, base_instruction, cancel_event)
-            except Exception as exc:
-                if cancel_event is not None and cancel_event.is_set():
-                    return
-                logger.warning("Voice anchor unavailable, falling back to voice design: %s", exc)
-                anchor_id = None
+            if anchor_override:
+                anchor_id = anchor_override
+                if anchor_id not in self._known_anchors and not (
+                    self.breeze_voices_dir / f"{anchor_id}.breeze"
+                ).is_file():
+                    raise EngineError("自定义音色的本地音色文件不存在，请重新添加或重新选择该音色")
+                self._known_anchors.add(anchor_id)
+            else:
+                try:
+                    anchor_id = self._ensure_voice_anchor(base_url, base_instruction, cancel_event)
+                except Exception as exc:
+                    if cancel_event is not None and cancel_event.is_set():
+                        return
+                    logger.warning("Voice anchor unavailable, falling back to voice design: %s", exc)
+                    anchor_id = None
             if cancel_event is not None and cancel_event.is_set():
                 return
 
@@ -745,6 +847,21 @@ class SpeechEngine:
         finally:
             self._tts_lock.release()
 
+    def _parts_for_synthesis(
+        self,
+        voice_id: str,
+        instruction: str | None,
+        custom_instruction: str | None,
+        style: str | None,
+        saved_voice_id: str | None = None,
+    ) -> tuple[str, str]:
+        if saved_voice_id:
+            # Custom reference-clone voice: its timbre comes from the saved anchor;
+            # only the optional delivery style is passed through.
+            direction = " ".join(style.split())[:600] if isinstance(style, str) else ""
+            return "", direction
+        return self._resolve_voice_parts(voice_id, instruction, custom_instruction, style)
+
     def stream_wav_chunks(
         self,
         text: str,
@@ -754,22 +871,27 @@ class SpeechEngine:
         custom_instruction: str | None = None,
         cancel_event: threading.Event | None = None,
         style: str | None = None,
+        saved_voice_id: str | None = None,
     ) -> Iterator[tuple[int, bytes, float]]:
         """Stream WAV chunks for a reply while keeping one stable timbre.
 
         Every base voice uses a saved Breeze anchor; the server splits long text
         inside one request and conditions each piece on the first, so timbre no
-        longer drifts between streamed segments or separate replies.
+        longer drifts between streamed segments or separate replies.  When
+        ``saved_voice_id`` is supplied (reference-audio custom voice), the timbre
+        comes directly from that persistent anchor.
         """
         cleaned = limit_text(text or "", TTS_TEXT_LIMIT)
         if not cleaned:
             raise EngineError("没有可以朗读的文本内容")
-        base_instruction, direction = self._resolve_voice_parts(
-            voice_id, instruction, custom_instruction, style
+        base_instruction, direction = self._parts_for_synthesis(
+            voice_id, instruction, custom_instruction, style, saved_voice_id
         )
         seq = 0
         yielded = False
-        for pcm, sample_rate in self._synthesize_stream(cleaned, base_instruction, direction, cancel_event):
+        for pcm, sample_rate in self._synthesize_stream(
+            cleaned, base_instruction, direction, cancel_event, anchor_override=saved_voice_id
+        ):
             yielded = True
             duration = (len(pcm) // 2) / float(sample_rate)
             yield seq, encode_pcm16_wav(pcm, sample_rate), duration
@@ -788,16 +910,19 @@ class SpeechEngine:
         instruction: str | None = None,
         custom_instruction: str | None = None,
         style: str | None = None,
+        saved_voice_id: str | None = None,
     ) -> bytes:
         cleaned = limit_text(text or "", TTS_TEXT_LIMIT)
         if not cleaned:
             raise EngineError("没有可以朗读的文本内容")
-        base_instruction, direction = self._resolve_voice_parts(
-            voice_id, instruction, custom_instruction, style
+        base_instruction, direction = self._parts_for_synthesis(
+            voice_id, instruction, custom_instruction, style, saved_voice_id
         )
         parts: list[bytes] = []
         sample_rate = BREEZE_SAMPLE_RATE
-        for pcm, sample_rate in self._synthesize_stream(cleaned, base_instruction, direction, None):
+        for pcm, sample_rate in self._synthesize_stream(
+            cleaned, base_instruction, direction, None, anchor_override=saved_voice_id
+        ):
             parts.append(pcm)
         if not parts:
             raise EngineError("语音合成结果为空，请稍后重试")
@@ -811,16 +936,19 @@ class SpeechEngine:
         instruction: str | None = None,
         custom_instruction: str | None = None,
         style: str | None = None,
+        saved_voice_id: str | None = None,
     ) -> tuple[bytes, float]:
         cleaned = limit_text(text or "", TTS_TEXT_LIMIT)
         if not cleaned:
             raise EngineError("没有可以朗读的文本内容")
-        base_instruction, direction = self._resolve_voice_parts(
-            voice_id, instruction, custom_instruction, style
+        base_instruction, direction = self._parts_for_synthesis(
+            voice_id, instruction, custom_instruction, style, saved_voice_id
         )
         parts: list[bytes] = []
         sample_rate = BREEZE_SAMPLE_RATE
-        for pcm, sample_rate in self._synthesize_stream(cleaned, base_instruction, direction, None):
+        for pcm, sample_rate in self._synthesize_stream(
+            cleaned, base_instruction, direction, None, anchor_override=saved_voice_id
+        ):
             parts.append(pcm)
         if not parts:
             raise EngineError("语音合成结果为空，请稍后重试")
@@ -836,12 +964,18 @@ class SpeechEngine:
         cancel_event: threading.Event,
         custom_instruction: str | None = None,
         style: str | None = None,
+        saved_voice_id: str | None = None,
     ) -> Iterator[tuple[int, str, bytes, float]]:
         """Synchronous generator kept for scripts/tests: yields one clip per sentence chunk."""
         for index, chunk in enumerate(chunks):
             if cancel_event.is_set():
                 break
             wav, duration = self.synthesize_chunk(
-                chunk, voice_id, speed, custom_instruction=custom_instruction, style=style
+                chunk,
+                voice_id,
+                speed,
+                custom_instruction=custom_instruction,
+                style=style,
+                saved_voice_id=saved_voice_id,
             )
             yield index, chunk, wav, duration

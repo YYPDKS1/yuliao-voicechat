@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -18,6 +18,7 @@ import {
   Square,
   Sun,
   Trash2,
+  Upload,
   Volume2,
   X,
 } from 'lucide-react';
@@ -34,7 +35,7 @@ import type {
   VoiceStyle,
 } from '../types';
 import { backend } from '../lib/backend';
-import { getAudioContext } from '../lib/audio';
+import { decodeReferenceAudioFile, getAudioContext, type DecodedReferenceAudio } from '../lib/audio';
 import { findPreset, formatDuration, languageLabel } from '../lib/format';
 import { Logo } from './Logo';
 
@@ -45,6 +46,7 @@ interface SettingsModalProps {
   initialTab: SettingsTab;
   config: BackendConfig;
   voices: VoiceOption[];
+  customVoices: VoiceOption[];
   voiceStyles: VoiceStyle[];
   presets: ModelPreset[];
   apiProviders: ApiProvider[];
@@ -63,6 +65,9 @@ interface SettingsModalProps {
 }
 
 const LANGUAGES = ['auto', 'zh', 'en', 'ja', 'ko', 'yue'];
+const MAX_CUSTOM_VOICES = 50;
+const CUSTOM_NAME_MAX = 24;
+const CUSTOM_REF_TEXT_MAX = 500;
 
 function Switch({
   checked,
@@ -96,6 +101,7 @@ export function SettingsModal(props: SettingsModalProps) {
     initialTab,
     config,
     voices,
+    customVoices,
     voiceStyles,
     presets,
     apiProviders,
@@ -137,6 +143,15 @@ export function SettingsModal(props: SettingsModalProps) {
   const [voiceInstruction, setVoiceInstruction] = useState(config.voice_instruction || '');
   const [voiceStyle, setVoiceStyle] = useState(config.voice_style || 'natural');
   const [voiceFilter, setVoiceFilter] = useState<'all' | '女声' | '男声'>('all');
+  const [customName, setCustomName] = useState('');
+  const [customRefText, setCustomRefText] = useState('');
+  const [refAudio, setRefAudio] = useState<DecodedReferenceAudio | null>(null);
+  const [decodingCustom, setDecodingCustom] = useState(false);
+  const [creatingCustom, setCreatingCustom] = useState(false);
+  const [customVoiceError, setCustomVoiceError] = useState<string | null>(null);
+  const [confirmDeleteCustomId, setConfirmDeleteCustomId] = useState<string | null>(null);
+  const [deletingCustomId, setDeletingCustomId] = useState<string | null>(null);
+  const customFileInputRef = useRef<HTMLInputElement | null>(null);
   const [callBargeIn, setCallBargeIn] = useState(config.call_barge_in ?? true);
   const [asrLanguage, setAsrLanguage] = useState(config.asr_language);
   const [autoSpeak, setAutoSpeak] = useState(config.auto_speak);
@@ -195,6 +210,15 @@ export function SettingsModal(props: SettingsModalProps) {
     setVoiceInstruction(config.voice_instruction || '');
     setVoiceStyle(config.voice_style || 'natural');
     setVoiceFilter('all');
+    setCustomName('');
+    setCustomRefText('');
+    setRefAudio(null);
+    setDecodingCustom(false);
+    setCreatingCustom(false);
+    setCustomVoiceError(null);
+    setConfirmDeleteCustomId(null);
+    setDeletingCustomId(null);
+    if (customFileInputRef.current) customFileInputRef.current.value = '';
     setCallBargeIn(config.call_barge_in ?? true);
     setAsrLanguage(config.asr_language);
     setAutoSpeak(config.auto_speak);
@@ -250,6 +274,9 @@ export function SettingsModal(props: SettingsModalProps) {
   const styles: VoiceStyle[] = voiceStyles && voiceStyles.length > 0 ? voiceStyles : [{ id: 'natural', name: '自然', desc: '保持音色原本的语气' }];
   const selectedStyle = styles.find((s) => s.id === voiceStyle) || styles[0];
   const visibleVoices = voiceFilter === 'all' ? voices : voices.filter((v) => v.gender === voiceFilter);
+  const customVoiceList = customVoices || [];
+  const isCustomSelected = customVoiceList.some((v) => v.id === voiceId);
+  const selectedCustomVoice = customVoiceList.find((v) => v.id === voiceId) || null;
 
   const fallbackProvider: ApiProvider = {
     id: config.provider || 'deepseek',
@@ -492,6 +519,10 @@ export function SettingsModal(props: SettingsModalProps) {
   };
 
   const handlePreviewCustom = () => {
+    if (isCustomSelected) {
+      onShowToast('当前选中的是参考克隆音色，声音由参考音频决定；请点击上方自定义音色卡片里的「试听」。');
+      return;
+    }
     const draft = voiceInstruction.trim();
     if (!draft) {
       onShowToast('先写下想要的声音描述，再试听自定义音色。');
@@ -499,6 +530,106 @@ export function SettingsModal(props: SettingsModalProps) {
     }
     const preset = voices.find((v) => v.id === voiceId) || voices[0];
     void handlePreview(CUSTOM_PREVIEW_ID, preset.preview, preset.id, draft);
+  };
+
+  const handleCustomFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    stopPreview();
+    setDecodingCustom(true);
+    setCustomVoiceError(null);
+    setRefAudio(null);
+    try {
+      const decoded = await decodeReferenceAudioFile(file);
+      setRefAudio(decoded);
+      if (!customName.trim()) {
+        const base = file.name
+          .replace(/\.[^.]+$/, '')
+          .replace(/[_\-\s]+/g, ' ')
+          .trim()
+          .slice(0, CUSTOM_NAME_MAX);
+        if (base) setCustomName(base);
+      }
+    } catch (err) {
+      setCustomVoiceError((err as Error)?.message || '无法读取参考音频，请更换文件后重试。');
+    } finally {
+      setDecodingCustom(false);
+    }
+  };
+
+  const handleCreateCustomVoice = async () => {
+    if (!refAudio) {
+      setCustomVoiceError('请先选择 2–60 秒的参考音频。');
+      return;
+    }
+    const name = customName.trim();
+    if (!name) {
+      setCustomVoiceError('请给自定义音色起一个名称。');
+      return;
+    }
+    if (name.length > CUSTOM_NAME_MAX) {
+      setCustomVoiceError(`音色名称不能超过 ${CUSTOM_NAME_MAX} 个字符。`);
+      return;
+    }
+    const refText = customRefText.trim();
+    if (refText.length > CUSTOM_REF_TEXT_MAX) {
+      setCustomVoiceError(`参考文本不能超过 ${CUSTOM_REF_TEXT_MAX} 个字符。`);
+      return;
+    }
+    stopPreview();
+    setCreatingCustom(true);
+    setCustomVoiceError(null);
+    try {
+      const created = await backend.createCustomVoice({
+        name,
+        wav_base64: refAudio.wavBase64,
+        ref_text: refText,
+        source_filename: refAudio.filename,
+      });
+      try {
+        const nextConfig = await backend.getConfig();
+        onSaved(nextConfig);
+      } catch {
+        // The voice itself is saved; the modal list refreshes next time the config loads.
+      }
+      setVoiceId(created.voice.id);
+      setConfirmDeleteCustomId(null);
+      setCustomName('');
+      setCustomRefText('');
+      setRefAudio(null);
+      onShowToast(`已保存自定义音色「${created.voice.name}」，点击底部「保存设置」后生效`);
+    } catch (err) {
+      setCustomVoiceError((err as Error)?.message || '保存自定义音色失败，请稍后重试。');
+    } finally {
+      setCreatingCustom(false);
+    }
+  };
+
+  const handleDeleteCustomVoice = async (voice: VoiceOption) => {
+    if (deletingCustomId) return;
+    if (previewingId === voice.id || loadingPreviewId === voice.id) stopPreview();
+    setDeletingCustomId(voice.id);
+    setCustomVoiceError(null);
+    try {
+      await backend.deleteCustomVoice(voice.id);
+      let nextConfig: ConfigResponse | null = null;
+      try {
+        nextConfig = await backend.getConfig();
+        onSaved(nextConfig);
+      } catch {
+        // Deletion succeeded even if refreshing the full config failed.
+      }
+      if (voiceId === voice.id) {
+        setVoiceId(nextConfig?.config.voice_id || 'zf_008');
+      }
+      setConfirmDeleteCustomId(null);
+      onShowToast(`已删除自定义音色「${voice.name}」`);
+    } catch (err) {
+      onShowToast((err as Error)?.message || '删除自定义音色失败，请稍后重试。', 'error');
+    } finally {
+      setDeletingCustomId(null);
+    }
   };
 
   const changeTab = (next: SettingsTab) => {
@@ -970,6 +1101,212 @@ export function SettingsModal(props: SettingsModalProps) {
                 </div>
               </section>
 
+              <section className="settings-section custom-voice-section">
+                <div className="section-title-row">
+                  <div className="section-title">我的自定义音色</div>
+                  <span className="section-count">
+                    {customVoiceList.length} / {MAX_CUSTOM_VOICES} 个
+                  </span>
+                </div>
+                <p className="field-hint custom-voice-intro">
+                  上传 2–60 秒清晰的单人参考音频（wav / mp3 / m4a / flac / ogg），在本机离线克隆成命名音色并固定保存，可随时试听、选用或删除。
+                </p>
+
+                {customVoiceList.length > 0 && (
+                  <div className="voice-grid custom-voice-grid" role="radiogroup" aria-label="我的自定义音色">
+                    {customVoiceList.map((v) => {
+                      const selected = voiceId === v.id;
+                      const isPreviewing = previewingId === v.id;
+                      const isLoading = loadingPreviewId === v.id;
+                      const confirming = confirmDeleteCustomId === v.id;
+                      const deleting = deletingCustomId === v.id;
+                      return (
+                        <div
+                          key={v.id}
+                          role="radio"
+                          aria-checked={selected}
+                          tabIndex={0}
+                          data-custom-voice-id={v.id}
+                          className={`voice-card custom-voice-card ${selected ? 'active' : ''}`}
+                          onClick={() => {
+                            setVoiceId(v.id);
+                            setConfirmDeleteCustomId(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setVoiceId(v.id);
+                            }
+                          }}
+                        >
+                          <div className="voice-card-top">
+                            <span className="voice-radio">{selected && <Check size={11} strokeWidth={2.8} />}</span>
+                            <span className="voice-name">{v.name}</span>
+                            <span className="voice-gender">参考克隆</span>
+                            <button
+                              type="button"
+                              className={`voice-preview-btn ${isPreviewing ? 'active' : ''}`}
+                              title={isPreviewing ? '停止试听' : '按参考音频克隆的声音试听这个音色'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handlePreview(v.id, v.preview, v.id, undefined, voiceStyle);
+                              }}
+                            >
+                              {isLoading ? (
+                                <Loader2 size={12} className="spin" />
+                              ) : isPreviewing ? (
+                                <Square size={10} fill="currentColor" strokeWidth={0} />
+                              ) : (
+                                <Play size={12} fill="currentColor" strokeWidth={0} />
+                              )}
+                              {isLoading ? '合成中' : isPreviewing ? '停止' : '试听'}
+                            </button>
+                          </div>
+                          <div className="voice-card-meta">
+                            <span className="voice-desc">
+                              {v.desc}
+                              {typeof v.duration === 'number' && v.duration > 0 ? ` · ${v.duration.toFixed(1)} 秒` : ''}
+                            </span>
+                            {v.ref_text ? (
+                              <span className="custom-voice-ref" title={v.ref_text}>
+                                参考文本：{v.ref_text}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="custom-voice-card-foot">
+                            {confirming ? (
+                              <span className="custom-voice-delete-confirm" onClick={(e) => e.stopPropagation()}>
+                                <span>删除后需重新上传参考音频</span>
+                                <button
+                                  type="button"
+                                  className="custom-voice-confirm-btn danger"
+                                  disabled={deleting}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleDeleteCustomVoice(v);
+                                  }}
+                                >
+                                  {deleting ? <Loader2 size={11} className="spin" /> : <Trash2 size={11} />}
+                                  {deleting ? '删除中…' : '确认删除'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="custom-voice-cancel-btn"
+                                  disabled={deleting}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirmDeleteCustomId(null);
+                                  }}
+                                >
+                                  取消
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="custom-voice-delete-btn"
+                                aria-label={`删除自定义音色 ${v.name}`}
+                                title="删除这个自定义音色"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteCustomId(v.id);
+                                }}
+                              >
+                                <Trash2 size={12} />
+                                删除
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="custom-voice-builder">
+                  <div className="custom-voice-upload-row">
+                    <input
+                      ref={customFileInputRef}
+                      id="custom-voice-file"
+                      className="custom-voice-file-input"
+                      type="file"
+                      accept=".wav,.mp3,.m4a,.flac,.ogg,.webm,audio/*"
+                      disabled={decodingCustom || creatingCustom}
+                      onChange={(e) => void handleCustomFileChange(e)}
+                    />
+                    <label
+                      htmlFor="custom-voice-file"
+                      className={`btn btn-ghost custom-voice-upload-btn ${decodingCustom || creatingCustom ? 'is-disabled' : ''}`}
+                    >
+                      {decodingCustom ? <Loader2 size={15} className="spin" /> : <Upload size={15} strokeWidth={1.8} />}
+                      {decodingCustom ? '正在读取音频…' : refAudio ? '更换参考音频' : '选择参考音频'}
+                    </label>
+                    <div className="custom-voice-file-meta" data-testid="custom-voice-file-meta">
+                      {refAudio ? (
+                        <>
+                          <strong>{refAudio.filename}</strong>
+                          <span>{refAudio.duration.toFixed(1)} 秒 · 已在本机转为 24 kHz 单声道 WAV</span>
+                        </>
+                      ) : (
+                        <span>支持 wav / mp3 / m4a / flac / ogg，2–60 秒；全程本机处理，不会上传网络</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="custom-voice-fields">
+                    <div className="field">
+                      <label htmlFor="custom-voice-name">音色名称</label>
+                      <input
+                        id="custom-voice-name"
+                        type="text"
+                        maxLength={CUSTOM_NAME_MAX}
+                        value={customName}
+                        disabled={creatingCustom}
+                        onChange={(e) => {
+                          setCustomName(e.target.value);
+                          setCustomVoiceError(null);
+                        }}
+                        placeholder="例如：我的御姐音"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="custom-voice-ref-text">参考文本（可选）</label>
+                      <input
+                        id="custom-voice-ref-text"
+                        type="text"
+                        maxLength={CUSTOM_REF_TEXT_MAX}
+                        value={customRefText}
+                        disabled={creatingCustom}
+                        onChange={(e) => setCustomRefText(e.target.value)}
+                        placeholder="参考音频里说的内容；留空将由本地 SenseVoice 自动识别"
+                      />
+                    </div>
+                  </div>
+
+                  {customVoiceError && (
+                    <div className="form-error custom-voice-error" role="alert">
+                      <AlertCircle size={14} strokeWidth={1.9} />
+                      <span>{customVoiceError}</span>
+                    </div>
+                  )}
+
+                  <div className="custom-voice-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary custom-voice-create-btn"
+                      disabled={!refAudio || !customName.trim() || decodingCustom || creatingCustom}
+                      onClick={() => void handleCreateCustomVoice()}
+                    >
+                      {creatingCustom ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} strokeWidth={1.8} />}
+                      {creatingCustom ? '正在克隆音色…' : '保存为自定义音色'}
+                    </button>
+                    <span className="field-hint">
+                      保存后在列表中点选，再点击底部「保存设置」生效；名字最多 {CUSTOM_NAME_MAX} 字，参考文本留空时约多等 1–2 秒用于本地识别。
+                    </span>
+                  </div>
+                </div>
+              </section>
+
               <section className="settings-section">
                 <div className="section-title-row">
                   <div className="section-title">朗读音色</div>
@@ -1113,10 +1450,13 @@ export function SettingsModal(props: SettingsModalProps) {
                     placeholder="例如：一位成熟知性的女性，声音低沉有磁性，语速从容，语气温柔而笃定。"
                   />
                   <p className="field-hint">
-                    {voiceInstruction.length} / 600 字符 · 用自然语言描述想要的声音（音色、年龄、语气、语速、情绪等）。
-                    {voiceInstruction.trim()
-                      ? ' 保存后将覆盖上方预设音色，留空即可恢复预设。'
-                      : ' 留空时使用上方所选预设音色。'}
+                    {isCustomSelected
+                      ? `当前选中的是参考克隆音色「${selectedCustomVoice?.name || ''}」，声音以参考音频为准，这段描述不会覆盖它；如需用描述生成音色，请选择上方预设音色。`
+                      : `${voiceInstruction.length} / 600 字符 · 用自然语言描述想要的声音（音色、年龄、语气、语速、情绪等）。${
+                          voiceInstruction.trim()
+                            ? ' 保存后将覆盖上方预设音色；留空即可恢复预设。'
+                            : ' 留空时使用上方所选预设音色。'
+                        }`}
                   </p>
                 </div>
               </section>

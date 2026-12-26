@@ -5,10 +5,11 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import urlparse
 
 from providers import (
@@ -20,7 +21,13 @@ from providers import (
     public_providers,
 )
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
+
+CUSTOM_VOICE_ID_PATTERN = r"^custom_[0-9a-f]{10}$"
+
+
+def is_custom_voice_id(value: Any) -> bool:
+    return isinstance(value, str) and re.match(CUSTOM_VOICE_ID_PATTERN, value) is not None
 
 DEFAULT_SYSTEM_PROMPT = (
     "你是一个温暖、自然、简洁的语音助手。请优先用口语化的方式直接回答，"
@@ -297,13 +304,34 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 class ConfigStore:
-    def __init__(self, data_dir: Path):
+    def __init__(self, data_dir: Path, custom_voice_ids: Iterable[str] | None = None):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.path = self.data_dir / "config.json"
         self._lock = threading.RLock()
+        self._custom_voice_ids: set[str] = {
+            str(v) for v in (custom_voice_ids or []) if is_custom_voice_id(v)
+        }
         self._config = copy.deepcopy(DEFAULT_CONFIG)
         self.load()
+
+    def _voice_allowed(self, voice_id: Any) -> bool:
+        if not isinstance(voice_id, str):
+            return False
+        if voice_id in VOICE_BY_ID:
+            return True
+        return is_custom_voice_id(voice_id) and voice_id in self._custom_voice_ids
+
+    def set_custom_voice_ids(self, ids: Iterable[str]) -> None:
+        """Sync the set of saved custom voice ids; fall back if the active one vanished."""
+        with self._lock:
+            self._custom_voice_ids = {str(v) for v in ids if is_custom_voice_id(v)}
+            if not self._voice_allowed(self._config.get("voice_id")):
+                self._config["voice_id"] = str(DEFAULT_CONFIG["voice_id"])
+                try:
+                    self._save_locked()
+                except OSError:
+                    pass
 
     # ------------------------------------------------------------------ IO
     def load(self) -> None:
@@ -388,7 +416,7 @@ class ConfigStore:
         prompt = cfg.get("system_prompt", out["system_prompt"])
         if isinstance(prompt, str):
             out["system_prompt"] = prompt.strip()[:4000]
-        if cfg.get("voice_id") in VOICE_BY_ID:
+        if self._voice_allowed(cfg.get("voice_id")):
             out["voice_id"] = cfg["voice_id"]
         try:
             out["voice_speed"] = _clamp(float(cfg.get("voice_speed", out["voice_speed"])), 0.6, 1.8)
@@ -456,7 +484,7 @@ class ConfigStore:
                 raise ConfigError("系统提示词必须是字符串")
             clean["system_prompt"] = patch["system_prompt"].strip()[:4000]
         if "voice_id" in patch:
-            if patch["voice_id"] not in VOICE_BY_ID:
+            if not self._voice_allowed(patch["voice_id"]):
                 raise ConfigError("未知的语音音色")
             clean["voice_id"] = patch["voice_id"]
         if "voice_speed" in patch:

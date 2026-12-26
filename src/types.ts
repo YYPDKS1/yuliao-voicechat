@@ -6,6 +6,24 @@ export interface VoiceOption {
   tags?: string[];
   preview: string;
   instruction?: string;
+  is_custom?: boolean;
+  duration?: number;
+  ref_text?: string;
+  source_filename?: string;
+  created_at?: number;
+}
+
+export interface CustomVoiceCreateResponse {
+  ok: boolean;
+  voice: VoiceOption;
+  voices: VoiceOption[];
+}
+
+export interface CustomVoiceDeleteResponse {
+  ok: boolean;
+  deleted: string;
+  voices: VoiceOption[];
+  config: BackendConfig;
 }
 
 export interface VoiceStyle {
@@ -89,6 +107,7 @@ export interface BackendConfig {
 export interface ConfigResponse {
   config: BackendConfig;
   voices: VoiceOption[];
+  custom_voices?: VoiceOption[];
   voice_styles: VoiceStyle[];
   model_presets: ModelPreset[];
   api_providers: ApiProvider[];

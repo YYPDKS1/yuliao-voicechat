@@ -757,6 +757,170 @@ async function main() {
       );
     });
 
+    await step('本地参考音频克隆：上传 WAV → 自动识别参考文本 → 保存、试听、选用并持久化', async () => {
+      await page.locator('.foot-btn').click();
+      await page.waitForSelector('.settings-modal', { timeout: 5000 });
+      await page.locator('.settings-tab', { hasText: '语音' }).click();
+      await page.waitForSelector('.custom-voice-section', { timeout: 5000 });
+      assert.equal(await page.locator('.custom-voice-card').count(), 0);
+      assert.match(await page.locator('.custom-voice-intro').innerText(), /离线克隆/);
+      await page.locator('.custom-voice-section').scrollIntoViewIfNeeded();
+      await sleep(250);
+      await shot(page, '24-custom-voice-empty.png');
+
+      await page.locator('#custom-voice-file').setInputFiles(path.join(root, 'tests', 'fixtures', 'reference-zh.wav'));
+      await page.waitForFunction(
+        () => (document.querySelector('[data-testid="custom-voice-file-meta"]')?.textContent || '').includes('reference-zh.wav'),
+        null,
+        { timeout: 10000 },
+      );
+      const fileMeta = await page.locator('[data-testid="custom-voice-file-meta"]').innerText();
+      console.log('  custom voice file meta:', JSON.stringify(fileMeta));
+      assert.match(fileMeta, /5\.[0-9] 秒/);
+      assert.match(fileMeta, /24 kHz 单声道 WAV/);
+      // Name is auto-filled from the file name; replace it with a friendly Chinese name.
+      await page.locator('#custom-voice-name').fill('E2E 专属音色');
+      assert.equal(await page.locator('#custom-voice-ref-text').inputValue(), '');
+      await page.locator('.custom-voice-create-btn').click();
+      await page.waitForSelector('.custom-voice-card', { timeout: 45000 });
+      await page.waitForFunction(
+        () => (document.querySelector('.custom-voice-card')?.textContent || '').includes('E2E 专属音色'),
+        null,
+        { timeout: 10000 },
+      );
+      const card = page.locator('.custom-voice-card').first();
+      const cardText = await card.innerText();
+      console.log('  custom voice card:', JSON.stringify(cardText));
+      assert.match(cardText, /参考克隆/);
+      assert.match(cardText, /参考文本：.+/);
+      assert.match(cardText, /本地参考克隆 · 5\.[0-9] 秒/);
+      assert.equal(await card.getAttribute('aria-checked'), 'true');
+      assert.equal(await page.locator('#custom-voice-name').inputValue(), '');
+      assert.equal(await page.locator('.custom-voice-error').count(), 0);
+      await page.locator('.custom-voice-section').scrollIntoViewIfNeeded();
+      await sleep(300);
+      await shot(page, '24a-custom-voice-created.png');
+
+      // Preview the cloned timbre (REST TTS → saved Breeze anchor → streamed WAV).
+      const previewBtn = card.locator('.voice-preview-btn');
+      await previewBtn.click();
+      await page.waitForFunction(
+        () => /停止/.test(document.querySelector('.custom-voice-card .voice-preview-btn')?.textContent || ''),
+        null,
+        { timeout: 45000 },
+      );
+      assert.equal(await page.locator('.toast-error').count(), 0);
+      await previewBtn.click();
+      await page.waitForFunction(
+        () => /试听/.test(document.querySelector('.custom-voice-card .voice-preview-btn')?.textContent || ''),
+        null,
+        { timeout: 5000 },
+      );
+
+      await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/api/config') && r.request().method() === 'PUT'),
+        page.locator('.settings-foot .btn-primary').click(),
+      ]);
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('设置已保存')),
+        null,
+        { timeout: 5000 },
+      );
+      await page.locator('.modal-close-inline').click();
+      await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+
+      // Persisted config, local metadata + reference clip, and Breeze anchor.
+      const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
+      const cfgResp = await (await fetch(`${info.baseUrl}/api/config`, { headers: { 'X-App-Token': info.token } })).json();
+      const saved = cfgResp.custom_voices?.[0];
+      assert.ok(saved && /^custom_[0-9a-f]{10}$/.test(saved.id), `unexpected custom voice: ${JSON.stringify(saved)}`);
+      assert.equal(saved.name, 'E2E 专属音色');
+      assert.match(saved.ref_text, /开放时间|早上|下午/);
+      assert.equal(cfgResp.config.voice_id, saved.id);
+      const voicesDir = path.join(run1.dataDir, 'voices');
+      assert.ok(fs.existsSync(path.join(voicesDir, 'voices.json')));
+      assert.ok(fs.existsSync(path.join(voicesDir, 'audio', `${saved.id}.wav`)));
+      const anchorPath = path.join(process.env.LOCALAPPDATA || '', 'VoiceChat', 'engine', 'breeze-voices', `${saved.id}.breeze`);
+      assert.ok(fs.existsSync(anchorPath), `missing Breeze anchor: ${anchorPath}`);
+      // Preview WAV payload is a real cloned speech clip.
+      const ttsRes = await fetch(`${info.baseUrl}/api/tts`, {
+        method: 'POST',
+        headers: { 'X-App-Token': info.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: '你好，这是专属音色测试。', voice_id: saved.id }),
+      });
+      assert.equal(ttsRes.status, 200);
+      const wav = Buffer.from(await ttsRes.arrayBuffer());
+      assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+      assert.ok(wav.length > 10000, `preview wav too small: ${wav.length}`);
+
+      // Normal chat reply spoken through the selected custom voice (WS synthesize path).
+      await sendText(page, '简短地打个招呼');
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.msg-assistant .markdown-body')).some((el) => (el.textContent || '').includes('好的，这是简短回复。')),
+        null,
+        { timeout: 15000 },
+      );
+      await waitStreamDone(page);
+      const lastAssistant = page.locator('.msg-assistant').last();
+      await lastAssistant.locator('button[title="朗读这条回复"]').click();
+      await page.waitForFunction(
+        () => !!document.querySelector('.msg-assistant .msg-action-btn.active'),
+        null,
+        { timeout: 30000 },
+      );
+      const activeSpeak = lastAssistant.locator('.msg-action-btn.active');
+      assert.match(await activeSpeak.innerText(), /合成中|停止朗读/);
+      await sleep(300);
+      await shot(page, '24c-custom-voice-speaking.png');
+      await waitSilent(page, 60000);
+      assert.equal(await page.locator('.toast-error').count(), 0);
+    });
+
+    await step('自定义音色删除与回退：删除当前音色 → 恢复默认音色并清理本地文件', async () => {
+      await page.locator('.foot-btn').click();
+      await page.waitForSelector('.settings-modal', { timeout: 5000 });
+      await page.locator('.settings-tab', { hasText: '语音' }).click();
+      await page.waitForSelector('.custom-voice-card', { timeout: 5000 });
+      const card = page.locator('.custom-voice-card').first();
+      assert.equal(await card.getAttribute('aria-checked'), 'true');
+      await page.locator('.custom-voice-delete-btn').click();
+      assert.match(await card.innerText(), /删除后需重新上传参考音频/);
+      await sleep(200);
+      await shot(page, '24b-custom-voice-delete-confirm.png');
+      await page.locator('.custom-voice-confirm-btn').click();
+      await page.waitForFunction(
+        () => document.querySelectorAll('.custom-voice-card').length === 0,
+        null,
+        { timeout: 10000 },
+      );
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('已删除自定义音色')),
+        null,
+        { timeout: 5000 },
+      );
+      // Saved config fell back to the default preset, and the card is gone.
+      const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
+      const cfgResp = await (await fetch(`${info.baseUrl}/api/config`, { headers: { 'X-App-Token': info.token } })).json();
+      assert.equal(cfgResp.config.voice_id, 'zf_008');
+      assert.equal((cfgResp.custom_voices || []).length, 0);
+      const voicesDir = path.join(run1.dataDir, 'voices');
+      const audioDir = path.join(voicesDir, 'audio');
+      assert.equal(fs.existsSync(audioDir) ? fs.readdirSync(audioDir).filter((f) => f.endsWith('.wav')).length : 0, 0);
+      // MP3 reference files are decoded + resampled locally in the renderer too.
+      await page.locator('#custom-voice-file').setInputFiles(path.join(root, 'tests', 'fixtures', 'reference-zh.mp3'));
+      await page.waitForFunction(
+        () => (document.querySelector('[data-testid="custom-voice-file-meta"]')?.textContent || '').includes('reference-zh.mp3'),
+        null,
+        { timeout: 10000 },
+      );
+      const mp3Meta = await page.locator('[data-testid="custom-voice-file-meta"]').innerText();
+      console.log('  custom voice mp3 meta:', JSON.stringify(mp3Meta));
+      assert.match(mp3Meta, /5\.[0-9] 秒/);
+      assert.match(mp3Meta, /24 kHz 单声道 WAV/);
+      await page.locator('.modal-close-inline').click();
+      await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+    });
+
     await step('深色主题与空状态', async () => {
       await page.locator('.sidebar-foot-row .icon-btn').click();
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark', null, { timeout: 3000 });

@@ -3,6 +3,8 @@ import type {
   BackendInfo,
   ConfigResponse,
   ConnectionTestResponse,
+  CustomVoiceCreateResponse,
+  CustomVoiceDeleteResponse,
   HealthResponse,
   ModelListResponse,
   WSMessage,
@@ -154,6 +156,25 @@ export class BackendClient {
 
   async clearApiKey(): Promise<ConfigResponse> {
     return this.request<ConfigResponse>('/api/config/api-key', { method: 'DELETE' });
+  }
+
+  async createCustomVoice(payload: {
+    name: string;
+    wav_base64: string;
+    ref_text?: string;
+    desc?: string;
+    source_filename?: string;
+  }): Promise<CustomVoiceCreateResponse> {
+    return this.request<CustomVoiceCreateResponse>('/api/voices/custom', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteCustomVoice(voiceId: string): Promise<CustomVoiceDeleteResponse> {
+    return this.request<CustomVoiceDeleteResponse>(`/api/voices/custom/${encodeURIComponent(voiceId)}`, {
+      method: 'DELETE',
+    });
   }
 
   async transcribe(wavBase64: string): Promise<{ text: string; elapsed_ms: number }> {

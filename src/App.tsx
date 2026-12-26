@@ -1700,9 +1700,10 @@ export default function App() {
       ? configResp?.voice_styles?.find((s) => s.id === config.voice_style)?.name || ''
       : '';
   const callVoiceName =
-    (config?.voice_instruction?.trim()
-      ? '自定义音色'
-      : configResp?.voices.find((v) => v.id === config?.voice_id)?.name || '默认音色') +
+    (configResp?.custom_voices?.find((v) => v.id === config?.voice_id)?.name ||
+      (config?.voice_instruction?.trim()
+        ? '自定义音色'
+        : configResp?.voices.find((v) => v.id === config?.voice_id)?.name || '默认音色')) +
     (callStyleName ? ` · ${callStyleName}` : '');
   const activeCallComputer =
     callPhase !== 'off' &&
@@ -1906,6 +1907,7 @@ export default function App() {
           initialTab={settingsTab}
           config={configResp.config}
           voices={configResp.voices}
+          customVoices={configResp.custom_voices || []}
           voiceStyles={configResp.voice_styles || []}
           presets={configResp.model_presets}
           apiProviders={configResp.api_providers || []}

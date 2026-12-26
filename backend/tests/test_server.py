@@ -30,6 +30,16 @@ class FakeEngine:
         self.started = False
         self.last_language = None
         self.last_synth = None
+        self.anchors = {}
+
+    def ensure_reference_voice(self, voice_id, wav_bytes, ref_text):
+        if not wav_bytes or not str(ref_text or "").strip():
+            raise EngineError("bad reference")
+        self.anchors[voice_id] = {"wav": wav_bytes, "ref_text": ref_text}
+        return voice_id
+
+    def delete_reference_voice(self, anchor_id):
+        self.anchors.pop(anchor_id, None)
 
     def start_loading(self):
         self.started = True
@@ -42,7 +52,7 @@ class FakeEngine:
 
     def transcribe(self, wav_bytes, language="auto"):
         sr = wav_bytes[24] | (wav_bytes[25] << 8)
-        if sr != 16000:
+        if sr not in (16000, 24000):
             raise EngineError("bad wav")
         self.last_language = language
         return "你好，世界"
@@ -53,7 +63,16 @@ class FakeEngine:
     def synthesize_chunk(self, text, voice_id, speed):
         return make_wav(0.2, 24000), 0.2
 
-    def synthesize_wav(self, text, voice_id="", speed=1.0, instruction=None, custom_instruction=None, style=None):
+    def synthesize_wav(
+        self,
+        text,
+        voice_id="",
+        speed=1.0,
+        instruction=None,
+        custom_instruction=None,
+        style=None,
+        saved_voice_id=None,
+    ):
         self.last_synth = {
             "text": text,
             "voice_id": voice_id,
@@ -61,6 +80,7 @@ class FakeEngine:
             "instruction": instruction,
             "custom_instruction": custom_instruction,
             "style": style,
+            "saved_voice_id": saved_voice_id,
         }
         return make_wav(0.2, 24000)
 
@@ -73,6 +93,7 @@ class FakeEngine:
         custom_instruction=None,
         cancel_event=None,
         style=None,
+        saved_voice_id=None,
     ):
         self.last_synth = {
             "text": text,
@@ -81,6 +102,7 @@ class FakeEngine:
             "instruction": instruction,
             "custom_instruction": custom_instruction,
             "style": style,
+            "saved_voice_id": saved_voice_id,
         }
         for seq, _chunk in enumerate(self.prepare_chunks(text)):
             if cancel_event is not None and cancel_event.is_set():

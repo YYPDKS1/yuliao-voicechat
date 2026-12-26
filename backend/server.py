@@ -36,7 +36,22 @@ from computer import (
     normalize_mouse_id,
     parse_tool_arguments,
 )
-from config import APP_VERSION, ConfigError, ConfigStore, resolve_tts_instruction, resolve_tts_parts
+from config import (
+    APP_VERSION,
+    ConfigError,
+    ConfigStore,
+    resolve_tts_instruction,
+    resolve_tts_parts,
+)
+from custom_voices import (
+    MAX_CUSTOM_VOICES,
+    CustomVoiceError,
+    CustomVoiceStore,
+    MAX_DESC_CHARS,
+    MAX_NAME_CHARS,
+    MAX_REF_SECONDS,
+    MIN_REF_SECONDS,
+)
 from engine import EngineError, SpeechEngine
 from llm import DeepSeekClient, LLMError, ensure_vision_cfg
 from providers import CUSTOM_PROVIDER_ID, normalize_protocol, provider_by_id
@@ -215,6 +230,44 @@ def _prune_old_screenshots(messages: list[dict[str, Any]], keep: int = 2) -> lis
     return out
 
 
+def _prepare_tts_call(
+    engine,
+    custom_store: CustomVoiceStore | None,
+    voice_id: str,
+    instruction_override: str | None,
+    cfg: dict[str, Any],
+    style_id: str,
+) -> dict[str, Any]:
+    """Resolve the engine arguments for a preset or reference-clone custom voice."""
+    record = custom_store.get(voice_id) if custom_store is not None else None
+    if record is not None:
+        anchor_id = str(record.get("anchor_id") or voice_id)
+        wav = custom_store.read_audio(voice_id)  # type: ignore[union-attr]
+        actual = engine.ensure_reference_voice(anchor_id, wav, record.get("ref_text") or "")
+        if actual != anchor_id:
+            custom_store.set_anchor_id(voice_id, actual)  # type: ignore[union-attr]
+        _, style_prompt = resolve_tts_parts("zf_008", None, None, style_id)
+        return {
+            "voice_id": voice_id,
+            "instruction": None,
+            "custom_instruction": "",
+            "style": style_prompt,
+            "saved_voice_id": actual,
+        }
+    custom_instruction = cfg.get("voice_instruction") or ""
+    instruction, custom_arg = resolve_tts_instruction(
+        voice_id, instruction_override, custom_instruction, style_id
+    )
+    _, style_prompt = resolve_tts_parts(voice_id, instruction_override, custom_instruction, style_id)
+    return {
+        "voice_id": voice_id,
+        "instruction": instruction,
+        "custom_instruction": custom_arg,
+        "style": style_prompt,
+        "saved_voice_id": None,
+    }
+
+
 class WSConnection:
     """Per-WebSocket task manager for streaming chat and speech synthesis."""
 
@@ -226,10 +279,12 @@ class WSConnection:
         llm: DeepSeekClient,
         computer=None,
         max_computer_steps: int = MAX_COMPUTER_STEPS,
+        custom_store: CustomVoiceStore | None = None,
     ):
         self.ws = ws
         self.engine = engine
         self.store = store
+        self.custom_store = custom_store
         self.llm = llm
         self.computer = computer if computer is not None else WindowsComputer()
         self.max_computer_steps = max(1, int(max_computer_steps))
@@ -685,25 +740,27 @@ class WSConnection:
             except (TypeError, ValueError):
                 speed = float(cfg["voice_speed"])
             instruction_override = msg.get("instruction") if isinstance(msg.get("instruction"), str) else None
-            custom_instruction = cfg.get("voice_instruction") or ""
             style_id = msg.get("style") if isinstance(msg.get("style"), str) else cfg.get("voice_style", "natural")
-            instruction, custom_arg = resolve_tts_instruction(
-                voice_id, instruction_override, custom_instruction, style_id
-            )
-            _, style_prompt = resolve_tts_parts(
-                voice_id, instruction_override, custom_instruction, style_id
-            )
 
             def worker() -> None:
                 try:
+                    params = _prepare_tts_call(
+                        self.engine,
+                        self.custom_store,
+                        voice_id,
+                        instruction_override,
+                        cfg,
+                        style_id,
+                    )
                     for seq, wav, duration in self.engine.stream_wav_chunks(
                         text,
-                        voice_id,
+                        params["voice_id"],
                         speed,
-                        instruction=instruction,
-                        custom_instruction=custom_arg,
-                        style=style_prompt,
+                        instruction=params["instruction"],
+                        custom_instruction=params["custom_instruction"],
+                        style=params["style"],
                         cancel_event=cancel_event,
+                        saved_voice_id=params["saved_voice_id"],
                     ):
                         if cancel_event.is_set():
                             break
@@ -714,7 +771,7 @@ class WSConnection:
                             return
                     if not cancel_event.is_set():
                         emit(("done",))
-                except EngineError as exc:
+                except (EngineError, CustomVoiceError) as exc:
                     emit(("error", str(exc)))
                 except Exception as exc:  # pragma: no cover - defensive
                     logger.exception("Unexpected TTS worker error")
@@ -778,9 +835,19 @@ def create_app(
     start_engine: bool = True,
     computer=None,
     max_computer_steps: int = MAX_COMPUTER_STEPS,
+    custom_store: CustomVoiceStore | None = None,
 ) -> FastAPI:
     llm = llm or DeepSeekClient()
     computer_backend = computer if computer is not None else WindowsComputer()
+    if custom_store is None:
+        custom_store = CustomVoiceStore(store.data_dir)
+    store.set_custom_voice_ids(custom_store.ids())
+    custom_store.set_on_change(store.set_custom_voice_ids)
+
+    def _config_response() -> dict[str, Any]:
+        resp = store.response()
+        resp["custom_voices"] = custom_store.list()
+        return resp
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -827,7 +894,7 @@ def create_app(
     # -------------------------------------------------------------- config
     @app.get("/api/config")
     async def get_config():
-        return store.response()
+        return _config_response()
 
     @app.put("/api/config")
     async def put_config(patch: dict[str, Any] = Body(...)):
@@ -835,12 +902,75 @@ def create_app(
             store.update(patch)
         except ConfigError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return store.response()
+        return _config_response()
 
     @app.delete("/api/config/api-key")
     async def delete_api_key():
         store.clear_api_key()
-        return store.response()
+        return _config_response()
+
+    # --------------------------------------------------------- custom voices
+    def _custom_voice_limits() -> dict[str, Any]:
+        return {
+            "max_voices": MAX_CUSTOM_VOICES,
+            "min_seconds": MIN_REF_SECONDS,
+            "max_seconds": MAX_REF_SECONDS,
+            "max_name_chars": MAX_NAME_CHARS,
+            "max_desc_chars": MAX_DESC_CHARS,
+        }
+
+    @app.get("/api/voices/custom")
+    async def list_custom_voices():
+        return {"voices": custom_store.list(), "limits": _custom_voice_limits()}
+
+    @app.post("/api/voices/custom")
+    async def create_custom_voice(payload: dict[str, Any] = Body(...)):
+        name = payload.get("name")
+        wav_b64 = payload.get("wav_base64")
+        if not isinstance(wav_b64, str) or not wav_b64:
+            raise HTTPException(status_code=400, detail="缺少参考音频数据。")
+        if len(wav_b64) > 24_000_000:
+            raise HTTPException(status_code=413, detail="参考音频过大，请控制在 60 秒以内。")
+        try:
+            wav_bytes = base64.b64decode(wav_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="参考音频编码错误。") from exc
+        ref_text = payload.get("ref_text") if isinstance(payload.get("ref_text"), str) else ""
+        desc = payload.get("desc") if isinstance(payload.get("desc"), str) else ""
+        source_filename = payload.get("source_filename")
+        try:
+            voice = await asyncio.to_thread(
+                custom_store.add,
+                name,
+                wav_bytes,
+                ref_text,
+                desc,
+                source_filename if isinstance(source_filename, str) else "",
+                engine,
+            )
+        except CustomVoiceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except EngineError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "voice": voice,
+            "voices": custom_store.list(),
+            "config": store.public(),
+        }
+
+    @app.delete("/api/voices/custom/{voice_id}")
+    async def delete_custom_voice(voice_id: str):
+        try:
+            removed = await asyncio.to_thread(custom_store.remove, voice_id, engine)
+        except CustomVoiceError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "deleted": removed["id"],
+            "voices": custom_store.list(),
+            "config": store.public(),
+        }
 
     # ----------------------------------------------------------------- ASR
     @app.post("/api/asr")
@@ -878,20 +1008,24 @@ def create_app(
         except (TypeError, ValueError):
             speed = float(cfg["voice_speed"])
         instruction = payload.get("instruction") if isinstance(payload.get("instruction"), str) else None
-        custom_instruction = cfg.get("voice_instruction") or ""
         style_id = payload.get("style") if isinstance(payload.get("style"), str) else cfg.get("voice_style", "natural")
-        instruction, custom_arg = resolve_tts_instruction(voice_id, instruction, custom_instruction, style_id)
-        _, style_prompt = resolve_tts_parts(voice_id, instruction, custom_instruction, style_id)
-        try:
-            wav = await asyncio.to_thread(
-                engine.synthesize_wav,
+
+        def _synthesize() -> bytes:
+            params = _prepare_tts_call(engine, custom_store, voice_id, instruction, cfg, style_id)
+            return engine.synthesize_wav(
                 text,
-                voice_id,
+                params["voice_id"],
                 speed,
-                instruction,
-                custom_arg,
-                style_prompt,
+                params["instruction"],
+                params["custom_instruction"],
+                params["style"],
+                params["saved_voice_id"],
             )
+
+        try:
+            wav = await asyncio.to_thread(_synthesize)
+        except CustomVoiceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except EngineError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         return Response(content=wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
@@ -1061,7 +1195,15 @@ def create_app(
             await ws.close(code=4401)
             return
         await ws.accept()
-        conn = WSConnection(ws, engine, store, llm, computer=computer_backend, max_computer_steps=max_computer_steps)
+        conn = WSConnection(
+            ws,
+            engine,
+            store,
+            llm,
+            computer=computer_backend,
+            max_computer_steps=max_computer_steps,
+            custom_store=custom_store,
+        )
         try:
             while True:
                 raw = await ws.receive_text()
@@ -1180,7 +1322,8 @@ def main(argv: list[str] | None = None) -> int:
     models_dir = Path(args.models_dir)
     breeze_dir = Path(args.breeze_dir)
     try:
-        store = ConfigStore(data_dir)
+        custom_store = CustomVoiceStore(data_dir)
+        store = ConfigStore(data_dir, custom_voice_ids=custom_store.ids())
         engine = SpeechEngine(
             models_dir,
             breeze_dir=breeze_dir,
@@ -1203,7 +1346,14 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("models_dir=%s (runtime=%s)", models_dir, engine.models_dir)
     logger.info("breeze_dir=%s (runtime=%s)", breeze_dir, engine.breeze_server_path.parent)
     logger.info("listening=http://%s:%s token=%s", args.host, args.port, "on" if args.token else "off")
-    app = create_app(store, engine, DeepSeekClient(), token=args.token, start_engine=False)
+    app = create_app(
+        store,
+        engine,
+        DeepSeekClient(),
+        token=args.token,
+        start_engine=False,
+        custom_store=custom_store,
+    )
     engine.start_loading()
     try:
         uvicorn.run(

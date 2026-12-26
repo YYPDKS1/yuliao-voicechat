@@ -403,6 +403,119 @@ async function main() {
     await page.waitForSelector('.computer-banner', { state: 'detached', timeout: 3000 });
   });
 
+  await step('安装版自定义音色：上传参考音频 → 自动识别文本 → 离线克隆、试听、选用并对话', async () => {
+    await page.locator('.foot-btn').click();
+    await page.waitForSelector('.settings-modal', { timeout: 5000 });
+    await page.locator('.settings-tab', { hasText: '语音' }).click();
+    await page.waitForSelector('.custom-voice-section', { timeout: 5000 });
+    assert.equal(await page.locator('.custom-voice-card').count(), 0);
+    await page.locator('#custom-voice-file').setInputFiles(path.join(root, 'tests', 'fixtures', 'reference-zh.wav'));
+    await page.waitForFunction(
+      () => (document.querySelector('[data-testid="custom-voice-file-meta"]')?.textContent || '').includes('reference-zh.wav'),
+      null,
+      { timeout: 10000 },
+    );
+    const fileMeta = await page.locator('[data-testid="custom-voice-file-meta"]').innerText();
+    console.log('  installed custom voice file meta:', JSON.stringify(fileMeta));
+    assert.match(fileMeta, /5\.[0-9] 秒/);
+    await page.locator('#custom-voice-name').fill('安装版专属音色');
+    await page.locator('.custom-voice-create-btn').click();
+    await page.waitForSelector('.custom-voice-card', { timeout: 60000 });
+    const card = page.locator('.custom-voice-card').first();
+    const cardText = await card.innerText();
+    console.log('  installed custom voice card:', JSON.stringify(cardText));
+    assert.match(cardText, /安装版专属音色/);
+    assert.match(cardText, /参考克隆/);
+    assert.match(cardText, /本地参考克隆 · 5\.[0-9] 秒/);
+    assert.match(cardText, /参考文本：.+/);
+    assert.equal(await card.getAttribute('aria-checked'), 'true');
+    await page.locator('.custom-voice-section').scrollIntoViewIfNeeded();
+    await sleep(300);
+    await page.screenshot({ path: path.join(shotDir, 'installed-09-custom-voice.png') });
+    console.log('  screenshot: installed-09-custom-voice.png');
+
+    const previewBtn = card.locator('.voice-preview-btn');
+    await previewBtn.click();
+    await page.waitForFunction(
+      () => /停止/.test(document.querySelector('.custom-voice-card .voice-preview-btn')?.textContent || ''),
+      null,
+      { timeout: 60000 },
+    );
+    await previewBtn.click();
+    await page.waitForFunction(
+      () => /试听/.test(document.querySelector('.custom-voice-card .voice-preview-btn')?.textContent || ''),
+      null,
+      { timeout: 5000 },
+    );
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/config') && r.request().method() === 'PUT'),
+      page.locator('.settings-foot .btn-primary').click(),
+    ]);
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('设置已保存')),
+      null,
+      { timeout: 5000 },
+    );
+    await page.locator('.modal-close-inline').click();
+    await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+
+    const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
+    const cfgResp = await (await fetch(`${info.baseUrl}/api/config`, { headers: { 'X-App-Token': info.token } })).json();
+    const saved = cfgResp.custom_voices?.[0];
+    assert.ok(saved && /^custom_[0-9a-f]{10}$/.test(saved.id), `unexpected custom voice: ${JSON.stringify(saved)}`);
+    assert.equal(saved.name, '安装版专属音色');
+    assert.match(saved.ref_text, /开放时间|早上|下午/);
+    assert.equal(cfgResp.config.voice_id, saved.id);
+    assert.ok(fs.existsSync(path.join(dataDir, 'voices', 'voices.json')));
+    assert.ok(fs.existsSync(path.join(dataDir, 'voices', 'audio', `${saved.id}.wav`)));
+    const anchorPath = path.join(process.env.LOCALAPPDATA || '', 'VoiceChat', 'engine', 'breeze-voices', `${saved.id}.breeze`);
+    assert.ok(fs.existsSync(anchorPath), `missing Breeze anchor: ${anchorPath}`);
+
+    const before = await page.locator('.msg-user-bubble').count();
+    await page.locator('.composer-input').fill('简短地打个招呼');
+    await page.locator('.composer-input').press('Enter');
+    await page.waitForFunction((n) => document.querySelectorAll('.msg-user-bubble').length > n, before, { timeout: 10000 });
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.msg-assistant .markdown-body')).some((el) => (el.textContent || '').includes('好的，这是简短回复。')),
+      null,
+      { timeout: 15000 },
+    );
+    await page.waitForFunction(() => !document.querySelector('.send-btn.stop-btn'), null, { timeout: 15000 });
+    const lastAssistant = page.locator('.msg-assistant').last();
+    await lastAssistant.locator('button[title="朗读这条回复"]').click();
+    await page.waitForSelector('.msg-assistant .msg-action-btn.active', { timeout: 30000 });
+    assert.match(await lastAssistant.locator('.msg-action-btn.active').innerText(), /合成中|停止朗读/);
+    await page.waitForFunction(() => document.querySelectorAll('.msg-action-btn.active').length === 0, null, { timeout: 60000 });
+  });
+
+  await step('安装版自定义音色删除与回退：删除后清理音频并恢复默认音色', async () => {
+    await page.locator('.foot-btn').click();
+    await page.waitForSelector('.settings-modal', { timeout: 5000 });
+    await page.locator('.settings-tab', { hasText: '语音' }).click();
+    await page.waitForSelector('.custom-voice-card', { timeout: 5000 });
+    const card = page.locator('.custom-voice-card').first();
+    assert.equal(await card.getAttribute('aria-checked'), 'true');
+    await page.locator('.custom-voice-delete-btn').click();
+    await page.locator('.custom-voice-confirm-btn').click();
+    await page.waitForFunction(() => document.querySelectorAll('.custom-voice-card').length === 0, null, { timeout: 10000 });
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('已删除自定义音色')),
+      null,
+      { timeout: 5000 },
+    );
+    const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
+    const cfgResp = await (await fetch(`${info.baseUrl}/api/config`, { headers: { 'X-App-Token': info.token } })).json();
+    assert.equal(cfgResp.config.voice_id, 'zf_008');
+    assert.equal((cfgResp.custom_voices || []).length, 0);
+    const audioDir = path.join(dataDir, 'voices', 'audio');
+    assert.equal(fs.existsSync(audioDir) ? fs.readdirSync(audioDir).filter((f) => f.endsWith('.wav')).length : 0, 0);
+    await sleep(300);
+    await page.screenshot({ path: path.join(shotDir, 'installed-10-custom-voice-deleted.png') });
+    console.log('  screenshot: installed-10-custom-voice-deleted.png');
+    await page.locator('.modal-close-inline').click();
+    await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+  });
+
   await step('安装版运行日志与资源校验', async () => {
     const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
     assert.ok(fs.existsSync(info.logPath), `missing log: ${info.logPath}`);

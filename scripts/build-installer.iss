@@ -2,7 +2,7 @@
 ; Built by scripts/build-installer.mjs (ISCC.exe from Inno Setup 7 x64).
 
 #define MyAppName "语聊"
-#define MyAppVersion "2.2.0"
+#define MyAppVersion "2.3.0"
 #define MyAppPublisher "VoiceChat"
 #define MyAppExeName "VoiceChat.exe"
 #define MyAppGUID "d823377a-0859-5c9f-82e9-1a4c59be9c57"
@@ -14,11 +14,11 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppCopyright=Copyright (C) 2026 VoiceChat
-VersionInfoVersion=2.2.0.0
+VersionInfoVersion=2.3.0.0
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion=2.2.0.0
+VersionInfoProductVersion=2.3.0.0
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription=语聊 VoiceChat 2.2.0 - 多鼠标并发（最多 40 路：1 主 + 39 虚拟子鼠标）+ 多服务商与自定义 API + 本地 SenseVoice 语音识别 + Breeze TTS 2 固定音色语音合成 + 沉浸式语音通话 + 看屏幕与电脑操作模式
+VersionInfoDescription=语聊 VoiceChat 2.3.0 - 本地参考音频克隆自定义音色（wav/mp3 等离线固定命名音色）+ 40 路多鼠标并发 + 多服务商与自定义 API + 本地 SenseVoice 语音识别 + Breeze TTS 2 固定音色 + 沉浸式语音通话 + 看屏幕与电脑操作模式
 DefaultDirName={autopf}\VoiceChat
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes

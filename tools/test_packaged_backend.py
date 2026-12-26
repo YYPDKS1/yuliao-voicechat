@@ -125,7 +125,7 @@ def main() -> int:
             return 1
         print("health ready:", json.dumps(health["engine"], ensure_ascii=False))
         print("backend version:", health.get("version"))
-        assert health.get("version") == "2.2.0", health
+        assert health.get("version") == "2.3.0", health
 
         r = httpx.put(
             f"{base}/api/config",
@@ -192,6 +192,57 @@ def main() -> int:
         assert re.search(r"gen\s+(clone|direction)", preset_log), preset_log[-3000:]
         print("Breeze preset voice anchors:", loaded.group(0), "| preset TTS used saved voice:", re.search(r"gen\s+(clone|direction)", preset_log).group(0).strip())
 
+        # Reference-audio custom voice lifecycle: upload WAV, auto-transcribe
+        # reference text, persist audio + Breeze anchor, preview TTS with pure
+        # cloning, then delete and verify fallback + local cleanup.
+        before_custom_log = log_path.read_text(encoding="utf-8", errors="replace")
+        t0 = time.time()
+        r = httpx.post(
+            f"{base}/api/voices/custom",
+            headers=headers,
+            json={
+                "name": "冻结测试音色",
+                "wav_base64": base64.b64encode(wav_bytes).decode(),
+                "ref_text": "",
+                "source_filename": "zh.wav",
+            },
+            timeout=180,
+        )
+        r.raise_for_status()
+        created = r.json()
+        custom_voice = created["voice"]
+        custom_voice_id = custom_voice["id"]
+        print(f"custom voice created ({time.time() - t0:.2f}s):", json.dumps(custom_voice, ensure_ascii=False))
+        assert re.match(r"^custom_[0-9a-f]{10}$", custom_voice_id), custom_voice
+        assert custom_voice["name"] == "冻结测试音色" and custom_voice["is_custom"] is True
+        assert "开放" in custom_voice["ref_text"] or "早上" in custom_voice["ref_text"], custom_voice
+        assert 5.0 <= custom_voice["duration"] <= 6.0, custom_voice
+        audio_path = data_dir / "voices" / "audio" / f"{custom_voice_id}.wav"
+        anchor_path = Path(os.environ.get("LOCALAPPDATA", "")) / "VoiceChat" / "engine" / "breeze-voices" / f"{custom_voice_id}.breeze"
+        assert audio_path.is_file() and audio_path.read_bytes()[:4] == b"RIFF", audio_path
+        assert anchor_path.is_file(), anchor_path
+        custom_log = log_path.read_text(encoding="utf-8", errors="replace")
+        assert "Creating reference voice anchor" in custom_log[len(before_custom_log):], custom_log[-2000:]
+
+        r = httpx.put(f"{base}/api/config", headers=headers, json={"voice_id": custom_voice_id, "voice_style": "natural"}, timeout=10)
+        r.raise_for_status()
+        assert r.json()["config"]["voice_id"] == custom_voice_id
+        assert r.json()["custom_voices"][0]["id"] == custom_voice_id
+
+        t0 = time.time()
+        r = httpx.post(f"{base}/api/tts", headers=headers, json={"text": "这是克隆音色测试。"}, timeout=120)
+        r.raise_for_status()
+        print(f"custom voice TTS ({time.time() - t0:.2f}s): {len(r.content)} bytes")
+        assert r.content[:4] == b"RIFF" and len(r.content) > 20000, len(r.content)
+        custom_ws_log = log_path.read_text(encoding="utf-8", errors="replace")
+        assert re.search(r"gen\s+clone", custom_ws_log[len(custom_log):]), custom_ws_log[-3000:]
+        assert not re.search(r"gen\s+design", custom_ws_log[len(custom_log):]), custom_ws_log[-3000:]
+
+        r = httpx.put(f"{base}/api/config", headers=headers, json={"voice_id": "zf_008"}, timeout=10)
+        r.raise_for_status()
+        assert r.json()["config"]["voice_id"] == "zf_008"
+        print("reference voice anchor ready; pure-clone TTS OK; config restored for design tests")
+
         # A brand-new custom description must create one saved anchor (design) and
         # then synthesize with the fixed voice (clone); repeating it must skip design.
         custom_instruction = (
@@ -228,6 +279,12 @@ def main() -> int:
         assert re.search(r"gen\s+clone", reused_log), reused_log[-3000:]
         print("Breeze voice anchors: preset loaded, custom anchor created once then reused (clone, no redesign)")
 
+        # Select the reference-clone custom voice for the websocket stream test.
+        r = httpx.put(f"{base}/api/config", headers=headers, json={"voice_id": custom_voice_id, "voice_style": "natural"}, timeout=10)
+        r.raise_for_status()
+        assert r.json()["config"]["voice_id"] == custom_voice_id
+        ws_log_before = log_path.read_text(encoding="utf-8", errors="replace")
+
         with connect(f"ws://127.0.0.1:{port}/ws?token={token}", open_timeout=10, max_size=16 * 1024 * 1024) as ws:
             ws.send(json.dumps({"type": "chat", "request_id": "frozen-1", "messages": [{"role": "user", "content": "你好"}]}))
             events = []
@@ -254,6 +311,24 @@ def main() -> int:
                     break
             print("WS TTS events:", kinds)
             assert kinds[-1] == "tts_done" and chunks >= 1, kinds
+            ws_custom_log = log_path.read_text(encoding="utf-8", errors="replace")[len(ws_log_before):]
+            assert re.search(r"gen\s+clone", ws_custom_log), ws_custom_log[-3000:]
+            assert not re.search(r"gen\s+design", ws_custom_log), ws_custom_log[-3000:]
+            print("WS TTS used selected custom reference voice (clone)")
+
+            # Delete the active custom voice: config falls back and local files vanish.
+            r = httpx.delete(f"{base}/api/voices/custom/{custom_voice_id}", headers=headers, timeout=30)
+            r.raise_for_status()
+            deleted = r.json()
+            assert deleted["deleted"] == custom_voice_id and deleted["voices"] == [], deleted
+            assert deleted["config"]["voice_id"] == "zf_008", deleted["config"]["voice_id"]
+            assert not audio_path.exists(), audio_path
+            assert not anchor_path.exists(), anchor_path
+            r = httpx.get(f"{base}/api/config", headers=headers, timeout=10)
+            r.raise_for_status()
+            cfg_after = r.json()
+            assert cfg_after["config"]["voice_id"] == "zf_008" and cfg_after["custom_voices"] == []
+            print("custom voice deleted: fallback zf_008, audio + Breeze anchor cleaned up")
 
             # Computer mode inside the frozen backend: Pillow screenshot +
             # real tool execution (launch calc, type text) via the mock server.
