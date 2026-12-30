@@ -1,8 +1,10 @@
 import { type ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Brain,
   Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Eye,
   EyeOff,
@@ -11,14 +13,19 @@ import {
   KeyRound,
   Loader2,
   Moon,
+  Pencil,
+  Pin,
   Play,
+  Plus,
   RefreshCw,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Square,
   Sun,
   Trash2,
   Upload,
+  UserRound,
   Volume2,
   X,
 } from 'lucide-react';
@@ -29,7 +36,14 @@ import type {
   BackendInfo,
   ConfigResponse,
   FetchedModel,
+  MemoryItem,
+  MemoryLimits,
+  MemoryStats,
   ModelPreset,
+  Persona,
+  PersonaLimits,
+  PersonaPayload,
+  PersonaStats,
   Theme,
   VoiceOption,
   VoiceStyle,
@@ -39,12 +53,19 @@ import { decodeReferenceAudioFile, getAudioContext, type DecodedReferenceAudio }
 import { findPreset, formatDuration, languageLabel } from '../lib/format';
 import { Logo } from './Logo';
 
-export type SettingsTab = 'api' | 'voice' | 'general';
+export type SettingsTab = 'api' | 'persona' | 'voice' | 'general';
 
 interface SettingsModalProps {
   open: boolean;
   initialTab: SettingsTab;
   config: BackendConfig;
+  personas: Persona[];
+  personaLimits?: PersonaLimits;
+  personaStats?: PersonaStats;
+  memories: MemoryItem[];
+  memoryStats?: MemoryStats;
+  memoryCategories: string[];
+  memoryLimits?: MemoryLimits;
   voices: VoiceOption[];
   customVoices: VoiceOption[];
   voiceStyles: VoiceStyle[];
@@ -68,6 +89,45 @@ const LANGUAGES = ['auto', 'zh', 'en', 'ja', 'ko', 'yue'];
 const MAX_CUSTOM_VOICES = 50;
 const CUSTOM_NAME_MAX = 24;
 const CUSTOM_REF_TEXT_MAX = 500;
+
+const DEFAULT_PERSONA_LIMITS: PersonaLimits = {
+  max_custom: 50,
+  max_name_chars: 24,
+  max_tagline_chars: 40,
+  max_desc_chars: 120,
+  max_prompt_chars: 2000,
+  max_style_chars: 300,
+  max_boundaries_chars: 300,
+  max_greeting_chars: 200,
+};
+const DEFAULT_MEMORY_LIMITS: MemoryLimits = { max_items: 200, max_chars: 300 };
+
+interface PersonaFormState {
+  name: string;
+  tagline: string;
+  description: string;
+  system_prompt: string;
+  speaking_style: string;
+  boundaries: string;
+  greeting: string;
+}
+
+const EMPTY_PERSONA_FORM: PersonaFormState = {
+  name: '',
+  tagline: '',
+  description: '',
+  system_prompt: '',
+  speaking_style: '',
+  boundaries: '',
+  greeting: '',
+};
+
+function memorySourceLabel(source: string): string {
+  if (source === 'auto') return '自动提炼';
+  if (source === 'explicit') return '对话记住';
+  if (source === 'manual') return '手动添加';
+  return source || '手动添加';
+}
 
 function Switch({
   checked,
@@ -100,6 +160,13 @@ export function SettingsModal(props: SettingsModalProps) {
     open,
     initialTab,
     config,
+    personas,
+    personaLimits,
+    personaStats,
+    memories,
+    memoryStats,
+    memoryCategories,
+    memoryLimits,
     voices,
     customVoices,
     voiceStyles,
@@ -119,6 +186,12 @@ export function SettingsModal(props: SettingsModalProps) {
     onShowToast,
   } = props;
 
+  const personaList = personas || [];
+  const memoryList = memories || [];
+  const memoryCategoryList = memoryCategories && memoryCategories.length > 0 ? memoryCategories : ['用户画像', '偏好', '重要事项', '关系', '习惯', '其他'];
+  const plimits = personaLimits || DEFAULT_PERSONA_LIMITS;
+  const mlimits = memoryLimits || DEFAULT_MEMORY_LIMITS;
+
   const [tab, setTab] = useState<SettingsTab>(initialTab);
 
   // ---- API / model draft
@@ -133,6 +206,7 @@ export function SettingsModal(props: SettingsModalProps) {
     status: 'idle',
   });
   const [thinking, setThinking] = useState(config.thinking);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(config.web_search_enabled ?? true);
   const [reasoningEffort, setReasoningEffort] = useState<'high' | 'max'>(config.reasoning_effort);
   const [temperature, setTemperature] = useState(config.temperature);
   const [systemPrompt, setSystemPrompt] = useState(config.system_prompt);
@@ -157,6 +231,32 @@ export function SettingsModal(props: SettingsModalProps) {
   const [autoSpeak, setAutoSpeak] = useState(config.auto_speak);
   const [autoSend, setAutoSend] = useState(config.auto_send);
   const [autoStop, setAutoStop] = useState(config.auto_stop);
+
+  // ---- persona & memory draft
+  const [personaId, setPersonaId] = useState(config.persona_id || 'builtin_default');
+  const [memoryEnabled, setMemoryEnabled] = useState(config.memory_enabled ?? true);
+  const [memoryAutoCapture, setMemoryAutoCapture] = useState(config.memory_auto_capture ?? true);
+  const [personaFormMode, setPersonaFormMode] = useState<'closed' | 'create' | 'edit'>('closed');
+  const [editingPersonaId, setEditingPersonaId] = useState<string | null>(null);
+  const [personaForm, setPersonaForm] = useState<PersonaFormState>({ ...EMPTY_PERSONA_FORM });
+  const [personaError, setPersonaError] = useState<string | null>(null);
+  const [savingPersona, setSavingPersona] = useState(false);
+  const [confirmDeletePersonaId, setConfirmDeletePersonaId] = useState<string | null>(null);
+  const [deletingPersonaId, setDeletingPersonaId] = useState<string | null>(null);
+  const [memoryInput, setMemoryInput] = useState('');
+  const [memoryInputCategory, setMemoryInputCategory] = useState('其他');
+  const [memoryInputPinned, setMemoryInputPinned] = useState(false);
+  const [memorySearch, setMemorySearch] = useState('');
+  const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [addingMemory, setAddingMemory] = useState(false);
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [editMemoryContent, setEditMemoryContent] = useState('');
+  const [editMemoryCategory, setEditMemoryCategory] = useState('其他');
+  const [editMemoryPinned, setEditMemoryPinned] = useState(false);
+  const [busyMemoryId, setBusyMemoryId] = useState<string | null>(null);
+  const [confirmDeleteMemoryId, setConfirmDeleteMemoryId] = useState<string | null>(null);
+  const [confirmClearMemories, setConfirmClearMemories] = useState(false);
+  const [clearingMemories, setClearingMemories] = useState(false);
 
   // ---- shared state
   const [saving, setSaving] = useState(false);
@@ -202,6 +302,7 @@ export function SettingsModal(props: SettingsModalProps) {
     setFetchedModels([]);
     setModelsState({ status: 'idle' });
     setThinking(config.thinking);
+    setWebSearchEnabled(config.web_search_enabled ?? true);
     setReasoningEffort(config.reasoning_effort);
     setTemperature(config.temperature);
     setSystemPrompt(config.system_prompt);
@@ -224,6 +325,27 @@ export function SettingsModal(props: SettingsModalProps) {
     setAutoSpeak(config.auto_speak);
     setAutoSend(config.auto_send);
     setAutoStop(config.auto_stop);
+    setPersonaId(config.persona_id || 'builtin_default');
+    setMemoryEnabled(config.memory_enabled ?? true);
+    setMemoryAutoCapture(config.memory_auto_capture ?? true);
+    setPersonaFormMode('closed');
+    setEditingPersonaId(null);
+    setPersonaForm({ ...EMPTY_PERSONA_FORM });
+    setPersonaError(null);
+    setSavingPersona(false);
+    setConfirmDeletePersonaId(null);
+    setDeletingPersonaId(null);
+    setMemoryInput('');
+    setMemoryInputCategory('其他');
+    setMemoryInputPinned(false);
+    setMemorySearch('');
+    setMemoryError(null);
+    setAddingMemory(false);
+    setEditingMemoryId(null);
+    setConfirmDeleteMemoryId(null);
+    setConfirmClearMemories(false);
+    setClearingMemories(false);
+    setBusyMemoryId(null);
     setSaving(false);
     setFormError(null);
     setTestState({ status: 'idle' });
@@ -295,6 +417,8 @@ export function SettingsModal(props: SettingsModalProps) {
   const isCustomProvider = provider === 'custom' || currentProvider.id === 'custom';
   const effectiveProtocol: ApiProtocol = isCustomProvider ? protocol : currentProvider.protocol || 'openai';
   const requiresKey = currentProvider.key_required !== false;
+  const draftWebSearchSupported =
+    provider === 'deepseek' && effectiveProtocol === 'openai' && model.trim().toLowerCase() === 'deepseek-flash';
   const normalizeUrl = (value: string) => value.trim().replace(/\/+$/, '');
   const endpointChanged =
     provider !== (config.provider || 'deepseek') ||
@@ -389,6 +513,7 @@ export function SettingsModal(props: SettingsModalProps) {
         reasoning_effort: reasoningEffort,
         temperature,
         system_prompt: systemPrompt,
+        web_search_enabled: webSearchEnabled,
         voice_id: voiceId,
         voice_speed: voiceSpeed,
         voice_instruction: voiceInstruction.trim(),
@@ -398,6 +523,9 @@ export function SettingsModal(props: SettingsModalProps) {
         auto_send: autoSend,
         auto_stop: autoStop,
         call_barge_in: callBargeIn,
+        persona_id: personaId,
+        memory_enabled: memoryEnabled,
+        memory_auto_capture: memoryAutoCapture,
       };
       if (apiKeyInput.trim()) patch.api_key = apiKeyInput.trim();
       const resp = await backend.updateConfig(patch);
@@ -632,6 +760,236 @@ export function SettingsModal(props: SettingsModalProps) {
     }
   };
 
+  // ------------------------------------------------------ personas & memory
+  const refreshConfig = async (): Promise<ConfigResponse> => {
+    const resp = await backend.getConfig();
+    onSaved(resp);
+    return resp;
+  };
+
+  const openCreatePersona = (source?: Persona) => {
+    setPersonaError(null);
+    if (source) {
+      const suffix = ' 副本';
+      const baseName = source.name.slice(0, Math.max(1, plimits.max_name_chars - suffix.length));
+      setPersonaForm({
+        name: `${baseName}${suffix}`,
+        tagline: source.tagline || '',
+        description: source.description || '',
+        system_prompt: source.system_prompt || '',
+        speaking_style: source.speaking_style || '',
+        boundaries: source.boundaries || '',
+        greeting: source.greeting || '',
+      });
+    } else {
+      setPersonaForm({ ...EMPTY_PERSONA_FORM });
+    }
+    setEditingPersonaId(null);
+    setPersonaFormMode('create');
+  };
+
+  const openEditPersona = (p: Persona) => {
+    setPersonaError(null);
+    setPersonaForm({
+      name: p.name,
+      tagline: p.tagline || '',
+      description: p.description || '',
+      system_prompt: p.system_prompt || '',
+      speaking_style: p.speaking_style || '',
+      boundaries: p.boundaries || '',
+      greeting: p.greeting || '',
+    });
+    setEditingPersonaId(p.id);
+    setPersonaFormMode('edit');
+  };
+
+  const closePersonaForm = () => {
+    setPersonaFormMode('closed');
+    setEditingPersonaId(null);
+    setPersonaError(null);
+  };
+
+  const handleSavePersona = async () => {
+    if (savingPersona) return;
+    if (!personaForm.name.trim()) {
+      setPersonaError('请填写人设名称。');
+      return;
+    }
+    if (!personaForm.system_prompt.trim()) {
+      setPersonaError('请填写人设的性格与设定。');
+      return;
+    }
+    setSavingPersona(true);
+    setPersonaError(null);
+    try {
+      const payload: PersonaPayload = {
+        name: personaForm.name.trim(),
+        tagline: personaForm.tagline.trim(),
+        description: personaForm.description.trim(),
+        system_prompt: personaForm.system_prompt.trim(),
+        speaking_style: personaForm.speaking_style.trim(),
+        boundaries: personaForm.boundaries.trim(),
+        greeting: personaForm.greeting.trim(),
+      };
+      if (personaFormMode === 'edit' && editingPersonaId) {
+        const res = await backend.updatePersona(editingPersonaId, payload);
+        const saved = res.persona;
+        await refreshConfig();
+        onShowToast(`已更新人设「${saved?.name || payload.name}」，点击底部「保存设置」后生效`);
+      } else {
+        const res = await backend.createPersona(payload);
+        const saved = res.persona;
+        await refreshConfig();
+        if (saved?.id) setPersonaId(saved.id);
+        onShowToast(`已保存人设「${saved?.name || payload.name}」，点击底部「保存设置」后生效`);
+      }
+      setPersonaFormMode('closed');
+      setEditingPersonaId(null);
+    } catch (e) {
+      setPersonaError((e as Error)?.message || '保存人设失败，请稍后重试。');
+    } finally {
+      setSavingPersona(false);
+    }
+  };
+
+  const handleDeletePersona = async (p: Persona) => {
+    if (deletingPersonaId) return;
+    setDeletingPersonaId(p.id);
+    setPersonaError(null);
+    try {
+      await backend.deletePersona(p.id);
+      const resp = await refreshConfig();
+      if (personaId === p.id) setPersonaId(resp.config.persona_id || config.persona_id || 'builtin_default');
+      if (editingPersonaId === p.id) {
+        setPersonaFormMode('closed');
+        setEditingPersonaId(null);
+      }
+      setConfirmDeletePersonaId(null);
+      onShowToast(`已删除人设「${p.name}」`);
+    } catch (e) {
+      onShowToast((e as Error)?.message || '删除人设失败，请稍后重试。', 'error');
+    } finally {
+      setDeletingPersonaId(null);
+    }
+  };
+
+  const handleAddMemory = async () => {
+    if (addingMemory) return;
+    const content = memoryInput.trim();
+    if (!content) {
+      setMemoryError('请填写要记住的内容。');
+      return;
+    }
+    setAddingMemory(true);
+    setMemoryError(null);
+    try {
+      await backend.createMemory({ content, category: memoryInputCategory, pinned: memoryInputPinned });
+      await refreshConfig();
+      setMemoryInput('');
+      setMemoryInputPinned(false);
+      setMemoryInputCategory('其他');
+      onShowToast('已添加到全局记忆');
+    } catch (e) {
+      setMemoryError((e as Error)?.message || '添加记忆失败，请稍后重试。');
+    } finally {
+      setAddingMemory(false);
+    }
+  };
+
+  const handleToggleMemoryPin = async (m: MemoryItem) => {
+    if (busyMemoryId) return;
+    setBusyMemoryId(m.id);
+    try {
+      await backend.updateMemory(m.id, { pinned: !m.pinned });
+      await refreshConfig();
+    } catch (e) {
+      onShowToast((e as Error)?.message || '更新记忆失败，请稍后重试。', 'error');
+    } finally {
+      setBusyMemoryId(null);
+    }
+  };
+
+  const openEditMemory = (m: MemoryItem) => {
+    setEditingMemoryId(m.id);
+    setEditMemoryContent(m.content);
+    setEditMemoryCategory(memoryCategoryList.includes(m.category) ? m.category : '其他');
+    setEditMemoryPinned(m.pinned);
+    setConfirmDeleteMemoryId(null);
+    setMemoryError(null);
+  };
+
+  const handleSaveMemoryEdit = async (memoryId: string) => {
+    if (busyMemoryId) return;
+    if (!editMemoryContent.trim()) {
+      setMemoryError('记忆内容不能为空。');
+      return;
+    }
+    setBusyMemoryId(memoryId);
+    setMemoryError(null);
+    try {
+      await backend.updateMemory(memoryId, {
+        content: editMemoryContent.trim(),
+        category: editMemoryCategory,
+        pinned: editMemoryPinned,
+      });
+      await refreshConfig();
+      setEditingMemoryId(null);
+      onShowToast('已更新记忆');
+    } catch (e) {
+      setMemoryError((e as Error)?.message || '更新记忆失败，请稍后重试。');
+    } finally {
+      setBusyMemoryId(null);
+    }
+  };
+
+  const handleDeleteMemory = async (memoryId: string) => {
+    if (busyMemoryId) return;
+    setBusyMemoryId(memoryId);
+    setMemoryError(null);
+    try {
+      await backend.deleteMemory(memoryId);
+      await refreshConfig();
+      if (editingMemoryId === memoryId) setEditingMemoryId(null);
+      setConfirmDeleteMemoryId(null);
+      onShowToast('已删除这条记忆');
+    } catch (e) {
+      onShowToast((e as Error)?.message || '删除记忆失败，请稍后重试。', 'error');
+    } finally {
+      setBusyMemoryId(null);
+    }
+  };
+
+  const handleClearMemories = async () => {
+    if (clearingMemories) return;
+    setClearingMemories(true);
+    setMemoryError(null);
+    try {
+      await backend.clearMemories();
+      await refreshConfig();
+      setConfirmClearMemories(false);
+      setEditingMemoryId(null);
+      setConfirmDeleteMemoryId(null);
+      onShowToast('已清空全部长期记忆');
+    } catch (e) {
+      onShowToast((e as Error)?.message || '清空记忆失败，请稍后重试。', 'error');
+    } finally {
+      setClearingMemories(false);
+    }
+  };
+
+  const normalizedSearch = memorySearch.trim().toLowerCase();
+  const filteredMemories = normalizedSearch
+    ? memoryList.filter(
+        (m) =>
+          m.content.toLowerCase().includes(normalizedSearch) ||
+          m.category.toLowerCase().includes(normalizedSearch),
+      )
+    : memoryList;
+  const selectedPersona = personaList.find((p) => p.id === personaId) || null;
+  const memoryCount = memoryStats?.total ?? memoryList.length;
+  const memoryPinnedCount = memoryStats?.pinned ?? memoryList.filter((m) => m.pinned).length;
+  const customPersonaCount = personaStats?.custom ?? personaList.filter((p) => !p.builtin).length;
+
   const changeTab = (next: SettingsTab) => {
     stopPreview();
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
@@ -655,6 +1013,10 @@ export function SettingsModal(props: SettingsModalProps) {
           <button type="button" role="tab" aria-selected={tab === 'api'} className={`settings-tab ${tab === 'api' ? 'active' : ''}`} onClick={() => changeTab('api')}>
             <Sparkles size={15} strokeWidth={1.8} />
             模型与 API
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'persona'} className={`settings-tab ${tab === 'persona' ? 'active' : ''}`} onClick={() => changeTab('persona')}>
+            <Brain size={15} strokeWidth={1.8} />
+            人设与记忆
           </button>
           <button type="button" role="tab" aria-selected={tab === 'voice'} className={`settings-tab ${tab === 'voice' ? 'active' : ''}`} onClick={() => changeTab('voice')}>
             <Volume2 size={15} strokeWidth={1.8} />
@@ -968,6 +1330,23 @@ export function SettingsModal(props: SettingsModalProps) {
                   />
                 </div>
 
+                <div className="setting-row" data-testid="web-search-setting">
+                  <div className="setting-row-text">
+                    <strong>联网搜索</strong>
+                    <span>
+                      {draftWebSearchSupported
+                        ? thinking
+                          ? '模型会自动判断是否需要联网：开启深度思考时升级为「深度思考搜索」，可多步搜索、打开网页、页内查找，并在回答中附上引用来源。'
+                          : '由模型自动判断是否需要联网搜索：需要时走 DeepSeek 官方服务端联网工具并附上引用来源；开启「深度思考」后自动升级为深度思考搜索。'
+                        : '仅 DeepSeek 官方服务的 deepseek-flash 模型支持联网搜索；当前配置不可用，聊天时会自动跳过，不会报错。'}
+                    </span>
+                  </div>
+                  <Switch checked={webSearchEnabled} onChange={setWebSearchEnabled} label="联网搜索" />
+                </div>
+                <p className="field-hint web-search-setting-hint">
+                  搜索由 DeepSeek 官方通道（服务端工具 deepseek_web_search）完成，应用不直接抓取网页；电脑模式开启时不启用（官方联网工具不能与电脑操作同时声明）。
+                </p>
+
                 {thinking && (
                   <div className="field">
                     <label>思考强度</label>
@@ -1047,6 +1426,549 @@ export function SettingsModal(props: SettingsModalProps) {
                   <div className="test-result test-fail">
                     <AlertCircle size={15} strokeWidth={1.9} />
                     <span>{testState.message}</span>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+
+          {tab === 'persona' && (
+            <>
+              <section className="settings-section persona-section">
+                <div className="section-title-row">
+                  <div className="section-title">当前人设</div>
+                  <span className="section-count">
+                    已选：{selectedPersona?.name || '语聊助手'} · {customPersonaCount} / {plimits.max_custom} 个自定义
+                  </span>
+                </div>
+                <p className="field-hint persona-intro">
+                  人设会叠加在「模型与 API → 系统提示词」之上，文字聊天、语音通话与电脑模式都会生效；说话声音请到「语音」页另行搭配。选好卡片后点击底部「保存设置」生效。
+                </p>
+                <div className="persona-grid" role="radiogroup" aria-label="人设">
+                  {personaList.map((p) => {
+                    const selected = personaId === p.id;
+                    const confirming = confirmDeletePersonaId === p.id;
+                    const deleting = deletingPersonaId === p.id;
+                    return (
+                      <div
+                        key={p.id}
+                        role="radio"
+                        aria-checked={selected}
+                        tabIndex={0}
+                        data-persona-id={p.id}
+                        className={`persona-card ${selected ? 'active' : ''}`}
+                        onClick={() => {
+                          setPersonaId(p.id);
+                          setConfirmDeletePersonaId(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setPersonaId(p.id);
+                          }
+                        }}
+                      >
+                        <div className="persona-card-top">
+                          <span className="voice-radio">{selected && <Check size={11} strokeWidth={2.8} />}</span>
+                          <span className="persona-name">{p.name}</span>
+                          <span className="persona-badge">{p.builtin ? '内置' : '自定义'}</span>
+                        </div>
+                        {p.tagline && <span className="persona-tagline">{p.tagline}</span>}
+                        {p.description && <span className="persona-desc">{p.description}</span>}
+                        <div className="persona-card-foot" onClick={(e) => e.stopPropagation()}>
+                          {confirming ? (
+                            <span className="custom-voice-delete-confirm">
+                              <span>删除这个人设？</span>
+                              <button
+                                type="button"
+                                className="custom-voice-confirm-btn danger"
+                                disabled={deleting}
+                                onClick={() => void handleDeletePersona(p)}
+                              >
+                                {deleting ? <Loader2 size={11} className="spin" /> : <Trash2 size={11} />}
+                                {deleting ? '删除中…' : '确认删除'}
+                              </button>
+                              <button
+                                type="button"
+                                className="custom-voice-cancel-btn"
+                                disabled={deleting}
+                                onClick={() => setConfirmDeletePersonaId(null)}
+                              >
+                                取消
+                              </button>
+                            </span>
+                          ) : (
+                            <>
+                              {p.id !== 'builtin_default' && (
+                                <button
+                                  type="button"
+                                  className="persona-action-btn"
+                                  title="复制为自定义人设"
+                                  onClick={() => openCreatePersona(p)}
+                                >
+                                  <Copy size={12} />
+                                  复制
+                                </button>
+                              )}
+                              {!p.builtin && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="persona-action-btn"
+                                    title="编辑这个人设"
+                                    onClick={() => openEditPersona(p)}
+                                  >
+                                    <Pencil size={12} />
+                                    编辑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="persona-action-btn danger"
+                                    title="删除这个人设"
+                                    onClick={() => setConfirmDeletePersonaId(p.id)}
+                                  >
+                                    <Trash2 size={12} />
+                                    删除
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {personaFormMode === 'closed' ? (
+                  <div className="persona-create-row">
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      data-testid="new-persona-btn"
+                      onClick={() => openCreatePersona()}
+                    >
+                      <Plus size={15} strokeWidth={1.8} />
+                      新建自定义人设
+                    </button>
+                    <span className="field-hint">可以像 OpenClaw 一样为助手设定名字、性格、说话方式、边界与开场白；内置人设只读，可复制后修改。</span>
+                  </div>
+                ) : (
+                  <div className="persona-builder" data-testid="persona-builder">
+                    <div className="persona-builder-head">
+                      <strong>{personaFormMode === 'edit' ? '编辑自定义人设' : '新建自定义人设'}</strong>
+                      <button type="button" className="link-btn" onClick={closePersonaForm}>
+                        收起
+                      </button>
+                    </div>
+                    <div className="persona-fields">
+                      <div className="field">
+                        <label htmlFor="persona-name">名称</label>
+                        <input
+                          id="persona-name"
+                          type="text"
+                          maxLength={plimits.max_name_chars}
+                          value={personaForm.name}
+                          disabled={savingPersona}
+                          onChange={(e) => {
+                            setPersonaForm({ ...personaForm, name: e.target.value });
+                            setPersonaError(null);
+                          }}
+                          placeholder="例如：阿澈"
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="persona-tagline">一句话标签（可选）</label>
+                        <input
+                          id="persona-tagline"
+                          type="text"
+                          maxLength={plimits.max_tagline_chars}
+                          value={personaForm.tagline}
+                          disabled={savingPersona}
+                          onChange={(e) => setPersonaForm({ ...personaForm, tagline: e.target.value })}
+                          placeholder="例如：外冷内热 · 技术宅"
+                        />
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="persona-desc">简介（可选）</label>
+                      <input
+                        id="persona-desc"
+                        type="text"
+                        maxLength={plimits.max_desc_chars}
+                        value={personaForm.description}
+                        disabled={savingPersona}
+                        onChange={(e) => setPersonaForm({ ...personaForm, description: e.target.value })}
+                        placeholder="一句话介绍这个人设的性格和用途"
+                      />
+                    </div>
+                    <div className="field">
+                      <div className="field-label-row">
+                        <label htmlFor="persona-prompt">性格与设定（必填）</label>
+                        <span className="field-value">
+                          {personaForm.system_prompt.length} / {plimits.max_prompt_chars}
+                        </span>
+                      </div>
+                      <textarea
+                        id="persona-prompt"
+                        rows={5}
+                        maxLength={plimits.max_prompt_chars}
+                        value={personaForm.system_prompt}
+                        disabled={savingPersona}
+                        onChange={(e) => {
+                          setPersonaForm({ ...personaForm, system_prompt: e.target.value });
+                          setPersonaError(null);
+                        }}
+                        placeholder="描述 TA 的身份、性格、经历和价值观。例如：你叫阿澈，是一名冷静幽默的机械师，说话简短直接，喜欢用比喻解释复杂问题……"
+                      />
+                    </div>
+                    <div className="persona-fields">
+                      <div className="field">
+                        <label htmlFor="persona-style">说话方式（可选）</label>
+                        <textarea
+                          id="persona-style"
+                          rows={2}
+                          maxLength={plimits.max_style_chars}
+                          value={personaForm.speaking_style}
+                          disabled={savingPersona}
+                          onChange={(e) => setPersonaForm({ ...personaForm, speaking_style: e.target.value })}
+                          placeholder="口头禅、语气、句长、怎么称呼用户……"
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="persona-boundaries">角色边界（可选）</label>
+                        <textarea
+                          id="persona-boundaries"
+                          rows={2}
+                          maxLength={plimits.max_boundaries_chars}
+                          value={personaForm.boundaries}
+                          disabled={savingPersona}
+                          onChange={(e) => setPersonaForm({ ...personaForm, boundaries: e.target.value })}
+                          placeholder="不会做的事、需要坚持的原则……"
+                        />
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="persona-greeting">开场白（可选）</label>
+                      <input
+                        id="persona-greeting"
+                        type="text"
+                        maxLength={plimits.max_greeting_chars}
+                        value={personaForm.greeting}
+                        disabled={savingPersona}
+                        onChange={(e) => setPersonaForm({ ...personaForm, greeting: e.target.value })}
+                        placeholder="例如：来了？今天想聊点什么，慢慢说。"
+                      />
+                      <p className="field-hint">显示在空状态首屏；不填则默认显示「你好，我是……」。</p>
+                    </div>
+                    {personaError && (
+                      <div className="form-error custom-voice-error" role="alert">
+                        <AlertCircle size={14} strokeWidth={1.9} />
+                        <span>{personaError}</span>
+                      </div>
+                    )}
+                    <div className="custom-voice-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        data-testid="save-persona-btn"
+                        disabled={savingPersona || !personaForm.name.trim() || !personaForm.system_prompt.trim()}
+                        onClick={() => void handleSavePersona()}
+                      >
+                        {savingPersona ? <Loader2 size={15} className="spin" /> : <Check size={15} strokeWidth={1.9} />}
+                        {savingPersona ? '正在保存…' : personaFormMode === 'edit' ? '保存人设修改' : '创建并使用这个人设'}
+                      </button>
+                      <button type="button" className="btn btn-ghost" disabled={savingPersona} onClick={closePersonaForm}>
+                        取消
+                      </button>
+                      <span className="field-hint">人设改动即时保存；创建后在卡片上选中，再点击底部「保存设置」使当前选择生效。</span>
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <section className="settings-section memory-section">
+                <div className="section-title-row">
+                  <div className="section-title">全局记忆</div>
+                  <span className="section-count">
+                    共 {memoryCount} 条 · 置顶 {memoryPinnedCount} 条 · 上限 {mlimits.max_items} 条
+                  </span>
+                </div>
+                <p className="field-hint memory-intro">
+                  跨会话长期保存你的身份、偏好与重要事项，每轮对话都会自动带入当前人设与记忆。数据只保存在本机，并同步生成可读的 memory/memories.json 与 memory/MEMORY.md。
+                </p>
+                <div className="setting-row">
+                  <div className="setting-row-text">
+                    <strong>启用全局记忆</strong>
+                    <span>把长期记忆注入所有文字对话、语音通话与电脑模式；关闭后不读取也不会新增记忆。</span>
+                  </div>
+                  <Switch checked={memoryEnabled} onChange={setMemoryEnabled} label="启用全局记忆" />
+                </div>
+                <div className="setting-row">
+                  <div className="setting-row-text">
+                    <strong>自动记住对话要点</strong>
+                    <span>每轮聊天结束后在后台自动提炼长期信息；也可以直接说「记住：……」。电脑模式不做自动提炼，只响应显式「记住」。</span>
+                  </div>
+                  <Switch
+                    checked={memoryAutoCapture}
+                    onChange={setMemoryAutoCapture}
+                    label="自动记住对话要点"
+                    disabled={!memoryEnabled}
+                  />
+                </div>
+
+                <div className="memory-add-box">
+                  <div className="memory-add-row">
+                    <input
+                      id="memory-new-content"
+                      type="text"
+                      maxLength={mlimits.max_chars}
+                      value={memoryInput}
+                      disabled={addingMemory}
+                      onChange={(e) => {
+                        setMemoryInput(e.target.value);
+                        setMemoryError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleAddMemory();
+                        }
+                      }}
+                      placeholder="添加一条记忆，例如：用户喜欢黑白极简风格"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      data-testid="add-memory-btn"
+                      disabled={addingMemory || !memoryInput.trim() || memoryCount >= mlimits.max_items}
+                      onClick={() => void handleAddMemory()}
+                    >
+                      {addingMemory ? <Loader2 size={15} className="spin" /> : <Plus size={15} strokeWidth={1.9} />}
+                      添加记忆
+                    </button>
+                  </div>
+                  <div className="memory-add-meta">
+                    <select
+                      className="select memory-cat-select"
+                      value={memoryInputCategory}
+                      disabled={addingMemory}
+                      onChange={(e) => setMemoryInputCategory(e.target.value)}
+                      aria-label="记忆分类"
+                    >
+                      {memoryCategoryList.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="memory-pin-check">
+                      <input
+                        type="checkbox"
+                        checked={memoryInputPinned}
+                        disabled={addingMemory}
+                        onChange={(e) => setMemoryInputPinned(e.target.checked)}
+                      />
+                      置顶
+                    </label>
+                    <span className="field-hint">
+                      {memoryInput.length} / {mlimits.max_chars} 字符
+                    </span>
+                  </div>
+                  {memoryError && (
+                    <div className="form-error custom-voice-error" role="alert">
+                      <AlertCircle size={14} strokeWidth={1.9} />
+                      <span>{memoryError}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="memory-toolbar">
+                  <div className="memory-search">
+                    <Search size={14} strokeWidth={1.8} />
+                    <input
+                      type="search"
+                      value={memorySearch}
+                      placeholder="搜索记忆内容或分类…"
+                      aria-label="搜索记忆"
+                      onChange={(e) => setMemorySearch(e.target.value)}
+                    />
+                  </div>
+                  {memoryList.length > 0 &&
+                    (confirmClearMemories ? (
+                      <span className="inline-confirm">
+                        <span>清空全部 {memoryList.length} 条记忆？</span>
+                        <button
+                          type="button"
+                          className="btn btn-small btn-danger"
+                          disabled={clearingMemories}
+                          onClick={() => void handleClearMemories()}
+                        >
+                          {clearingMemories ? '清空中…' : '确认清空'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-small btn-ghost"
+                          disabled={clearingMemories}
+                          onClick={() => setConfirmClearMemories(false)}
+                        >
+                          取消
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="link-btn memory-clear-btn"
+                        onClick={() => setConfirmClearMemories(true)}
+                      >
+                        <Trash2 size={12} strokeWidth={1.9} />
+                        清空全部
+                      </button>
+                    ))}
+                </div>
+
+                {filteredMemories.length === 0 ? (
+                  <div className="memory-empty" data-testid="memory-empty">
+                    {memoryList.length === 0
+                      ? '还没有长期记忆。在聊天里说「记住：我喜欢喝乌龙茶」，或在上方手动添加一条。'
+                      : '没有匹配的记忆，换个关键词试试。'}
+                  </div>
+                ) : (
+                  <div className="memory-list" data-testid="memory-list">
+                    {filteredMemories.map((m) => {
+                      const editing = editingMemoryId === m.id;
+                      const busy = busyMemoryId === m.id;
+                      const confirming = confirmDeleteMemoryId === m.id;
+                      if (editing) {
+                        return (
+                          <div key={m.id} className="memory-item editing" data-memory-id={m.id}>
+                            <textarea
+                              rows={2}
+                              maxLength={mlimits.max_chars}
+                              value={editMemoryContent}
+                              aria-label="编辑记忆内容"
+                              onChange={(e) => {
+                                setEditMemoryContent(e.target.value);
+                                setMemoryError(null);
+                              }}
+                            />
+                            <div className="memory-edit-row">
+                              <select
+                                className="select memory-cat-select"
+                                value={editMemoryCategory}
+                                onChange={(e) => setEditMemoryCategory(e.target.value)}
+                                aria-label="编辑记忆分类"
+                              >
+                                {memoryCategoryList.map((c) => (
+                                  <option key={c} value={c}>
+                                    {c}
+                                  </option>
+                                ))}
+                              </select>
+                              <label className="memory-pin-check">
+                                <input
+                                  type="checkbox"
+                                  checked={editMemoryPinned}
+                                  onChange={(e) => setEditMemoryPinned(e.target.checked)}
+                                />
+                                置顶
+                              </label>
+                              <span className="memory-item-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-small btn-primary"
+                                  disabled={busy || !editMemoryContent.trim()}
+                                  onClick={() => void handleSaveMemoryEdit(m.id)}
+                                >
+                                  {busy ? '保存中…' : '保存'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-small btn-ghost"
+                                  disabled={busy}
+                                  onClick={() => setEditingMemoryId(null)}
+                                >
+                                  取消
+                                </button>
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div key={m.id} className={`memory-item ${m.pinned ? 'pinned' : ''}`} data-memory-id={m.id}>
+                          <div className="memory-item-main">
+                            <div className="memory-item-top">
+                              <span className="memory-cat-badge">{m.category}</span>
+                              <span className="memory-source-badge">{memorySourceLabel(m.source)}</span>
+                              {m.pinned && (
+                                <span className="memory-pinned-badge">
+                                  <Pin size={10} strokeWidth={2} />
+                                  置顶
+                                </span>
+                              )}
+                            </div>
+                            <div className="memory-content">{m.content}</div>
+                          </div>
+                          <div className="memory-item-actions">
+                            {confirming ? (
+                              <span className="custom-voice-delete-confirm">
+                                <span>确认删除？</span>
+                                <button
+                                  type="button"
+                                  className="custom-voice-confirm-btn danger"
+                                  disabled={busy}
+                                  onClick={() => void handleDeleteMemory(m.id)}
+                                >
+                                  {busy ? '删除中…' : '确认删除'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="custom-voice-cancel-btn"
+                                  disabled={busy}
+                                  onClick={() => setConfirmDeleteMemoryId(null)}
+                                >
+                                  取消
+                                </button>
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className={`memory-icon-btn ${m.pinned ? 'active' : ''}`}
+                                  title={m.pinned ? '取消置顶' : '置顶'}
+                                  aria-label={m.pinned ? '取消置顶' : '置顶'}
+                                  disabled={busy}
+                                  onClick={() => void handleToggleMemoryPin(m)}
+                                >
+                                  <Pin size={13} strokeWidth={1.9} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="memory-icon-btn"
+                                  title="编辑"
+                                  aria-label="编辑记忆"
+                                  disabled={busy}
+                                  onClick={() => openEditMemory(m)}
+                                >
+                                  <Pencil size={13} strokeWidth={1.9} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="memory-icon-btn danger"
+                                  title="删除"
+                                  aria-label="删除记忆"
+                                  disabled={busy}
+                                  onClick={() => setConfirmDeleteMemoryId(m.id)}
+                                >
+                                  <Trash2 size={13} strokeWidth={1.9} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </section>

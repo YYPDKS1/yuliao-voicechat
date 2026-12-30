@@ -22,8 +22,9 @@ from providers import (
 logger = logging.getLogger("voicechat.llm")
 
 DEFAULT_MODEL = "deepseek-flash"
-USER_AGENT = "VoiceChat/2.1"
+USER_AGENT = "VoiceChat/2.5"
 ANTHROPIC_VERSION = "2023-06-01"
+WEB_SEARCH_TOOL_TYPE = "deepseek_web_search"
 
 # Models that can take both image blocks and tool calls on the official DeepSeek API.
 _VISION_FLASH_MODELS = {
@@ -95,6 +96,23 @@ def ensure_vision_cfg(cfg: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     patched = dict(cfg)
     patched["model"] = DEFAULT_MODEL
     return patched, True
+
+
+def web_search_available(cfg: dict[str, Any]) -> bool:
+    """Whether DeepSeek's official server-side web search can be used.
+
+    Web search goes through DeepSeek's official Chat Completions channel
+    (`deepseek_web_search`: search/deep-search is decided and executed by the
+    model on DeepSeek's servers).  Per the official docs it requires the
+    official DeepSeek provider and the `deepseek-flash` model.
+    """
+    if provider_protocol(cfg) != OPENAI_COMPATIBLE:
+        return False
+    if str(cfg.get("protocol") or "openai").strip().lower() not in ("openai", ""):
+        return False
+    provider = str(cfg.get("provider") or "").strip().lower()
+    model = str(cfg.get("model") or "").strip().lower()
+    return provider == "deepseek" and model == "deepseek-flash"
 
 
 # --------------------------------------------------------------------- URLs
@@ -178,6 +196,12 @@ def _error_from_body(status: int, body_text: str, provider_name: str = "DeepSeek
             else:
                 msg = "当前模型不支持图片输入。请切换到支持视觉的模型后再使用电脑模式。"
             return LLMError(msg, "vision_unsupported", status)
+        if "deepseek_web_search" in low or "deepseek_read_url" in low or "web_search" in low or "联网" in low:
+            return LLMError(
+                "当前服务商或模型暂不支持 DeepSeek 官方联网搜索。请在「设置」中使用 DeepSeek 官方服务的 deepseek-flash 模型，或关闭联网搜索后重试。",
+                "web_search_unsupported",
+                status,
+            )
         if any(tag in low for tag in ("tool", "function call", "function_call", "工具")):
             if provider_name == "DeepSeek":
                 msg = "当前模型或接口不支持工具调用；电脑模式需要支持 Tools 的视觉模型（如 DeepSeek V4.1 Flash / deepseek-flash）。"
@@ -315,6 +339,7 @@ def build_payload(
     stream: bool = True,
     tools: list[dict[str, Any]] | None = None,
     allow_multimodal: bool = False,
+    web_search: bool = False,
 ) -> dict[str, Any]:
     if allow_multimodal:
         history: list[dict[str, Any]] = _sanitize_rich_messages(messages)
@@ -334,6 +359,10 @@ def build_payload(
     }
     if tools:
         payload["tools"] = tools
+    elif web_search and web_search_available(cfg):
+        # Official DeepSeek server-side web search.  Do not set tool_choice:
+        # the model itself decides whether to search / deep-search.
+        payload["tools"] = [{"type": WEB_SEARCH_TOOL_TYPE}]
     if is_deepseek_endpoint(cfg):
         if stream:
             payload["stream_options"] = {"include_usage": True}
@@ -555,6 +584,166 @@ def _delta_text(value: Any) -> str:
     return ""
 
 
+def _as_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _clean_source(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    url = str(raw.get("url") or "").strip()
+    if not url:
+        return None
+    published = raw.get("published_at") if raw.get("published_at") is not None else raw.get("page_age")
+    return {
+        "type": str(raw.get("type") or "url"),
+        "url": url[:2000],
+        "title": str(raw.get("title") or "")[:500],
+        "snippet": str(raw.get("snippet") or "")[:1200],
+        "site_name": str(raw.get("site_name") or "")[:200],
+        "site_icon": str(raw.get("site_icon") or "")[:500],
+        "published_at": str(published or "")[:80],
+    }
+
+
+def _clean_page(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    url = str(raw.get("url") or "").strip()
+    if not url:
+        return None
+    published = raw.get("published_at") if raw.get("published_at") is not None else raw.get("page_age")
+    return {
+        "url": url[:2000],
+        "title": str(raw.get("title") or "")[:500],
+        "published_at": str(published or "")[:80],
+    }
+
+
+def _clean_search_action(raw: Any) -> dict[str, Any]:
+    action = raw if isinstance(raw, dict) else {}
+    atype = str(action.get("type") or "search")
+    out: dict[str, Any] = {"type": atype}
+    if atype == "search":
+        queries = action.get("queries")
+        if isinstance(queries, list):
+            out["queries"] = [str(q).strip()[:300] for q in queries if str(q).strip()][:10]
+        else:
+            out["queries"] = []
+    elif atype in ("open_page", "read_link", "find_in_page"):
+        out["url"] = str(action.get("url") or "")[:2000]
+        if atype == "find_in_page":
+            out["pattern"] = str(action.get("pattern") or "")[:200]
+    return out
+
+
+def _clean_server_call(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    call_type = str(raw.get("type") or "")
+    kind = str(raw.get("kind") or "")
+    if not call_type and not kind:
+        return None
+    call: dict[str, Any] = {
+        "index": _as_int(raw.get("index"), 0),
+        "id": str(raw.get("id") or ""),
+        "type": call_type or WEB_SEARCH_TOOL_TYPE,
+        "kind": kind or "search",
+        "action": _clean_search_action(raw.get("action")),
+        "status": str(raw.get("status") or ""),
+        "sources": [],
+        "page": None,
+        "error": None,
+    }
+    raw_sources = raw.get("sources")
+    if isinstance(raw_sources, list):
+        for item in raw_sources:
+            cleaned = _clean_source(item)
+            if cleaned:
+                call["sources"].append(cleaned)
+    page = _clean_page(raw.get("page"))
+    if page:
+        call["page"] = page
+    err = raw.get("error")
+    if isinstance(err, dict) and err.get("code"):
+        call["error"] = {"code": str(err.get("code"))[:120]}
+    elif isinstance(err, str) and err:
+        call["error"] = {"code": err[:120]}
+    return call
+
+
+def _clean_server_steps(raw_steps: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not isinstance(raw_steps, list):
+        return out
+    for pos, raw_step in enumerate(raw_steps):
+        if not isinstance(raw_step, dict):
+            continue
+        raw_calls = raw_step.get("calls")
+        if not isinstance(raw_calls, list):
+            continue
+        calls: list[dict[str, Any]] = []
+        for raw_call in raw_calls:
+            cleaned = _clean_server_call(raw_call)
+            if cleaned:
+                cleaned["index"] = len(calls)
+                calls.append(cleaned)
+        if not calls:
+            continue
+        out.append({"index": _as_int(raw_step.get("index"), pos), "calls": calls})
+    return out
+
+
+def _clean_annotations(raw_annotations: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not isinstance(raw_annotations, list):
+        return out
+    for item in raw_annotations:
+        if not isinstance(item, dict):
+            continue
+        source = item.get("url_citation") if isinstance(item.get("url_citation"), dict) else item
+        url = str(source.get("url") or "").strip()
+        if not url:
+            continue
+        start = max(0, _as_int(source.get("start_index"), 0))
+        end = max(start, _as_int(source.get("end_index"), start))
+        out.append(
+            {
+                "type": "url_citation",
+                "url": url[:2000],
+                "title": str(source.get("title") or url)[:500],
+                "start_index": start,
+                "end_index": end,
+            }
+        )
+    return out
+
+
+def _normalize_server_tool_event(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    etype = str(raw.get("type") or "")
+    if etype not in ("step_reasoning_done", "call_started", "call_completed"):
+        return None
+    out: dict[str, Any] = {"type": "server_tool_event", "event": etype}
+    if raw.get("step") is not None:
+        out["step"] = _as_int(raw.get("step"), 0)
+    call = _clean_server_call(raw.get("call"))
+    if call:
+        out["call"] = call
+    return out
+
+
+def _live_steps_from_calls(live: dict[tuple[int, int], dict[str, Any]]) -> list[dict[str, Any]]:
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for (step, _idx), call in live.items():
+        groups.setdefault(step, []).append(call)
+    return [{"index": step, "calls": sorted(calls, key=lambda c: c["index"])} for step, calls in sorted(groups.items())]
+
+
 def _merge_tool_calls(acc: dict[int, dict[str, Any]], tool_calls: Any, full_message: bool = False) -> None:
     if not isinstance(tool_calls, list):
         return
@@ -641,12 +830,19 @@ class DeepSeekClient:
         cfg: dict[str, Any],
         tools: list[dict[str, Any]] | None = None,
         allow_multimodal: bool = False,
+        web_search: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         if provider_protocol(cfg) == ANTHROPIC_NATIVE:
             async for event in self._chat_stream_anthropic(messages, cfg, tools=tools, allow_multimodal=allow_multimodal):
                 yield event
             return
-        async for event in self._chat_stream_openai(messages, cfg, tools=tools, allow_multimodal=allow_multimodal):
+        async for event in self._chat_stream_openai(
+            messages,
+            cfg,
+            tools=tools,
+            allow_multimodal=allow_multimodal,
+            web_search=web_search,
+        ):
             yield event
 
     async def _chat_stream_openai(
@@ -655,11 +851,19 @@ class DeepSeekClient:
         cfg: dict[str, Any],
         tools: list[dict[str, Any]] | None = None,
         allow_multimodal: bool = False,
+        web_search: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         label = _short_label(cfg)
         headers = self._headers(cfg, stream=True)
         url = chat_completions_url(str(cfg.get("base_url") or ""))
-        payload = build_payload(messages, cfg, stream=True, tools=tools, allow_multimodal=allow_multimodal)
+        payload = build_payload(
+            messages,
+            cfg,
+            stream=True,
+            tools=tools,
+            allow_multimodal=allow_multimodal,
+            web_search=web_search,
+        )
         try:
             async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
                 async with client.stream("POST", url, headers=headers, json=payload) as resp:
@@ -668,6 +872,9 @@ class DeepSeekClient:
                         raise _error_from_body(resp.status_code, body.decode("utf-8", errors="replace"), label)
                     finish_reason: str | None = None
                     tool_acc: dict[int, dict[str, Any]] = {}
+                    live_server_calls: dict[tuple[int, int], dict[str, Any]] = {}
+                    final_server_calls: list[Any] | None = None
+                    final_annotations: list[Any] | None = None
                     async for raw_line in resp.aiter_lines():
                         line = raw_line.strip()
                         if not line or line.startswith(":"):
@@ -700,6 +907,35 @@ class DeepSeekClient:
                         choice = choices[0] or {}
                         is_full_message = "message" in choice and "delta" not in choice
                         delta = choice.get("delta") or choice.get("message") or {}
+                        if not isinstance(delta, dict):
+                            delta = {}
+                        raw_server_event = choice.get("server_tool_event")
+                        if raw_server_event is None:
+                            raw_server_event = delta.get("server_tool_event")
+                        server_event = _normalize_server_tool_event(raw_server_event)
+                        if server_event:
+                            call = server_event.get("call")
+                            if isinstance(call, dict):
+                                step = _as_int(server_event.get("step"), 0)
+                                key = (step, _as_int(call.get("index"), 0))
+                                if server_event.get("event") == "call_started":
+                                    live_server_calls[key] = call
+                                elif server_event.get("event") == "call_completed":
+                                    base = live_server_calls.get(key)
+                                    if base is not None:
+                                        merged = dict(base)
+                                        for field in ("status", "sources", "page", "error"):
+                                            if field in call:
+                                                merged[field] = call[field]
+                                        live_server_calls[key] = merged
+                                        server_event["call"] = merged
+                                    else:
+                                        live_server_calls[key] = call
+                            yield server_event
+                        if isinstance(delta.get("server_tool_calls"), list):
+                            final_server_calls = delta.get("server_tool_calls")
+                        if isinstance(delta.get("annotations"), list):
+                            final_annotations = delta.get("annotations")
                         reasoning = _delta_text(
                             delta.get("reasoning_content")
                             if delta.get("reasoning_content") is not None
@@ -728,6 +964,18 @@ class DeepSeekClient:
                             calls.append(entry)
                         if calls:
                             yield {"type": "tool_calls", "tool_calls": calls}
+                    if final_server_calls is not None or final_annotations is not None or live_server_calls:
+                        steps_raw = final_server_calls
+                        if steps_raw is None:
+                            steps_raw = _live_steps_from_calls(live_server_calls)
+                        steps = _clean_server_steps(steps_raw)
+                        annotations_clean = _clean_annotations(final_annotations)
+                        if steps or annotations_clean:
+                            yield {
+                                "type": "server_tool_result",
+                                "server_tool_calls": steps,
+                                "annotations": annotations_clean,
+                            }
                     yield {"type": "done", "finish_reason": finish_reason}
         except LLMError:
             raise

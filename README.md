@@ -1,12 +1,12 @@
-# 语聊 · VoiceChat 2.3.0
+# 语聊 · VoiceChat 2.5.0
 
 > **官网**：<https://yypdks1.github.io/yuliao-voicechat/>　|　**源码**：<https://github.com/YYPDKS1/yuliao-voicechat>
 
-一款简约黑白（ChatGPT 风格）的 Windows 桌面语音聊天应用：**对话支持 DeepSeek、OpenAI、Anthropic Claude 等 24+ 服务商与任意自定义 API，语音识别（SenseVoice）与语音合成（Breeze TTS 2）全部在本机离线运行**，模型与推理运行时随安装包内嵌，装好即用。支持类似 ChatGPT 的**全屏沉浸式语音通话**（动态光球、实时字幕、连续对话、随时语音打断）、12 种预设音色与 7 种声音风格；2.0.0 新增**电脑模式**——AI 可以看见你的电脑屏幕，并通过鼠标、键盘、打开应用等工具替你完成电脑任务；2.0.1 修复**音色不稳定**并加快语音合成；2.1.0 新增**多服务商与自定义 API**——内置 24+ 服务商预设，支持 OpenAI 兼容与 Anthropic 原生协议，可**自动获取模型列表**并**一键测试连接**，本地模型（Ollama / LM Studio / vLLM）与无需 Key 的自定义接口也能直接使用；2.2.0 新增**多鼠标并发**——AI 操作电脑时最多可同时使用 40 路鼠标（1 个主鼠标 + 39 个虚拟子鼠标），在屏幕透明浮层与实时预览中显示各自指针并并发移动、点击、拖动与滚动；2.3.0 新增**本地参考音频克隆**——上传 2–60 秒 wav/mp3/m4a/flac/ogg 参考音频（可选参考文本），在本机离线固定为命名自定义音色并持久保存，可随时试听、选用与删除。
+一款简约黑白（ChatGPT 风格）的 Windows 桌面语音聊天应用：**对话支持 DeepSeek、OpenAI、Anthropic Claude 等 24+ 服务商与任意自定义 API，语音识别（SenseVoice）与语音合成（Breeze TTS 2）全部在本机离线运行**，模型与推理运行时随安装包内嵌，装好即用。支持类似 ChatGPT 的**全屏沉浸式语音通话**（动态光球、实时字幕、连续对话、随时语音打断）、12 种预设音色与 7 种声音风格；2.0.0 新增**电脑模式**——AI 可以看见你的电脑屏幕，并通过鼠标、键盘、打开应用等工具替你完成电脑任务；2.0.1 修复**音色不稳定**并加快语音合成；2.1.0 新增**多服务商与自定义 API**——内置 24+ 服务商预设，支持 OpenAI 兼容与 Anthropic 原生协议，可**自动获取模型列表**并**一键测试连接**，本地模型（Ollama / LM Studio / vLLM）与无需 Key 的自定义接口也能直接使用；2.2.0 新增**多鼠标并发**——AI 操作电脑时最多可同时使用 40 路鼠标（1 个主鼠标 + 39 个虚拟子鼠标），在屏幕透明浮层与实时预览中显示各自指针并并发移动、点击、拖动与滚动；2.3.0 新增**本地参考音频克隆**——上传 2–60 秒 wav/mp3/m4a/flac/ogg 参考音频（可选参考文本），在本机离线固定为命名自定义音色并持久保存，可随时试听、选用与删除；2.4.0 新增类似 OpenClaw 的**全局长期记忆与自定义人设**——跨会话记住你的身份、偏好与重要事项（自动提炼 + 显式「记住：…」），内置 5 套人设并支持自由创建角色（SOUL.md），在「设置 → 人设与记忆」中统一管理；2.5.0 新增**联网搜索**——由模型自行判断是否需要联网，搜索通过 **DeepSeek 官方通道**（Chat Completions 服务端工具 `deepseek_web_search`）完成，开启深度思考时自动升级为深度思考搜索，回答附内联引用与参考来源。
 
 - 仓库只包含源码、脚本、测试、官网与少量截图；模型、Breeze 运行时、Electron 依赖、打包产物与安装包体积过大，已通过 `.gitignore` 排除。本地构建或从 [Releases](https://github.com/YYPDKS1/yuliao-voicechat/releases) 获取安装包。
-- 安装包：`release/VoiceChat-Setup-2.3.0.exe`（Windows 10/11 x64，3,660,120,253 字节 / 约 3.41 GiB，安装后约 4.1 GiB）
-- 安装包 SHA-256：`49EB935D0DB5DF50793D90D3E00E80E91F708D641D84ADDA17DB11ADBB2C8E3E`（未做代码签名，SmartScreen 提示属正常）
+- 安装包：`release/VoiceChat-Setup-2.5.0.exe`（Windows 10/11 x64，3660171394 字节 / 约 3.41 GiB，安装后约 4.1 GiB）
+- 安装包 SHA-256：`2F82B9F2019749B5B28AA2A92D86635DD9787FA469316F0FCAD72764DDD050E8`（未做代码签名，SmartScreen 提示属正常）
 - 语音合成：**Breeze TTS 2**（BreezeBlue 3B 双语自然语言音色设计模型，Q8_0 GGUF，经社区 C++ Vulkan 运行时在本机推理）
 - 应用图标：黑底白色声波，与界面 Logo 一致
 - 未配置代码签名：首次运行 SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”即可
@@ -16,6 +16,27 @@
 欢迎加开发者微信交流（添加时请备注「语聊」），也可以到 [GitHub Issues](https://github.com/YYPDKS1/yuliao-voicechat/issues) 反馈问题或提出建议。
 
 <img src="docs/assets/wechat-qr.png" width="240" alt="开发者微信二维码：微信扫码添加开发者">
+
+### 2.5.0 更新：联网搜索（DeepSeek 官方通道，模型按需判断）
+
+- **模型自己决定要不要搜**：使用 DeepSeek 官方服务端联网工具 `deepseek_web_search`，只声明工具、不强制 `tool_choice`、不靠关键词触发。普通闲聊由模型直接作答，不产生任何搜索步骤与来源；需要最新信息时模型自行搜索并带引用回答。开启「深度思考」后自动升级为**深度思考搜索**，可在多步推理中自主搜索、打开网页、页内查找（最多约 20 次工具调用）后作答。
+- **只走 DeepSeek 官方通道**：仅 DeepSeek 官方服务的 `deepseek-flash`（OpenAI 兼容协议）生效；自定义 API、其他服务商、`deepseek-v4-pro` 与 Anthropic 协议会自动跳过联网搜索且不报错（输入框按钮呈灰色，点击会提示原因）。若官方接口返回不支持联网工具的 400，应用会给出中文提示并引导切换模型或关闭联网搜索。搜索服务本身不额外计费，仅按模型 Token 计费。
+- **看得见的搜索过程**：输入框工具栏新增「联网搜索」开关（默认开启，可一键关闭并持久化）；设置 → 模型与 API 中也有独立开关与说明。聊天消息内实时展示「联网搜索」活动面板——正在联网搜索 / 深度思考搜索、每次搜索的关键词、打开网页、页内查找与结果数量、失败原因；正文开始输出后自动收起，完成后面板显示「已联网搜索 · N 次搜索 · M 个来源」，可随时点开查看。
+- **内联引用与参考来源**：解析官方 `annotations`（按回答的 Unicode 码点位置）在正文对应位置渲染可点击的 `[1]` `[2]` 引用角标，并在回答下方展示编号对应的「参考来源」卡片（标题、站点、摘要，点击新窗口打开）；没有引用时也会列出搜索来源。复制与朗读仍使用不含角标标记的纯文本回答。
+- **沉浸式语音通话同步支持**：通话中模型按需搜索时，光球下方显示「正在联网搜索：关键词…」状态胶囊与旋转图标，搜索结果完成后继续流式字幕与本地 Breeze 朗读，随时可打断。
+- **边界与隐私**：DeepSeek 官方联网工具不能与电脑模式/其他 function tools 同时声明，因此**电脑模式开启时不启用联网搜索**（按钮置灰并说明原因）；后台自动提炼长期记忆的请求绝不携带搜索工具；官方多轮规则下搜索结果不会进入后续上下文，对话历史只保留回答正文、引用来源随本机对话历史保存；搜索由 DeepSeek 服务端完成，应用不直接抓取网页。
+- **后端与协议**：`config.json` 新增 `web_search_enabled`；OpenAI 兼容流式解析新增 `choice.server_tool_event`（`step_reasoning_done` / `call_started` / `call_completed`）与最终 chunk 的 `server_tool_calls` / `annotations` 归一化；WebSocket 新增 `web_search` 事件（阶段、步骤与归一化调用/来源），`chat_done` 附带官方 `server_tool_calls` 与 `annotations`。支持普通搜索、深度思考搜索、打开网页、页内查找、来源 `published_at` 与失败状态，兼容 `server_tool_event` 只出现在增量或 choice 顶层等不同的流式写法。
+- **兼容保留**：2.4.0 的全部能力（全局长期记忆、自定义人设、参考音频克隆、40 路多鼠标并发、24+ 服务商与自定义 API、自动获取模型列表、测试连接、Breeze TTS 2 固定音色、全屏沉浸式语音通话、随时打断、电脑模式）保持可用。
+
+### 2.4.0 更新：全局长期记忆与自定义人设
+
+- **类似 OpenClaw 的全局长期记忆**：记忆保存在 `<数据目录>/memory/memories.json`，并实时同步一份人类可读的 `memory/MEMORY.md`。每轮对话（文字、沉浸式语音通话与电脑模式）都会自动把相关记忆注入系统提示词，让 AI 跨会话记得你是谁、你的偏好和重要事项。
+- **自动提炼 + 显式记住**：普通聊天结束后在后台用当前模型提炼长期信息（分类、去重、合并更新，不阻塞回复；电脑模式不做自动提炼）；在聊天中直接说「记住：我周末喜欢去拍照」会立即写入，不额外调用模型。记忆默认开启并有独立开关，可在「设置 → 人设与记忆」中关闭自动记住或整个记忆功能。
+- **完整的记忆管理**：设置页支持手动添加（分类、置顶）、按关键词搜索、置顶/取消置顶、内联编辑、单条删除与一键清空全部；每条记忆带有分类（用户画像 / 偏好 / 重要事项 / 关系 / 习惯 / 其他）与来源（手动添加 / 自动提炼 / 显式记住）徽标。最多保存 200 条、单条 300 字，自动去重；每轮注入预算为 1800 字 / 24 条（置顶优先）。
+- **自定义人设（SOUL.md）**：内置 5 套只读人设——默认语聊助手、晚晚（成熟御姐）、南栀（治愈陪伴）、小满（元气活泼）、书言（儒雅理性）；可一键复制内置人设或从零新建自定义人设（名称、一句话标签、简介、性格与设定、说话方式、角色边界、开场白），最多 50 个，支持编辑与删除。当前人设实时同步为 `personas/SOUL.md`，并注入每轮对话、语音通话与电脑模式的系统提示词。
+- **界面联动**：选择非默认人设后，空状态首屏会显示人设标签、专属开场白与简介，顶栏显示当前人设徽标与「记忆 N」徽标，点击即可打开「人设与记忆」设置；记忆新增/更新/删除后顶栏记忆数与设置页即时刷新，并弹出「已记入长期记忆：…」提示。删除当前启用的自定义人设会自动回退到默认人设，记忆不受影响。
+- **隐私与持久化**：记忆、人设与 SOUL.md / MEMORY.md 镜像全部只保存在本机数据目录；`GET/POST/DELETE /api/memory`、`PUT/DELETE /api/memory/{id}`、`GET/POST /api/personas`、`PUT/DELETE /api/personas/{id}` 均在本地鉴权下提供，WebSocket 新增 `memory_updated` 事件。重启应用后记忆与人设保持可用。
+- **兼容保留**：2.3.0 的全部能力（本地参考音频克隆、40 路多鼠标并发、24+ 服务商与自定义 API、自动获取模型列表、测试连接、Breeze TTS 2 固定音色与 12 种预设音色、7 种声音风格、全屏沉浸式语音通话、随时打断、电脑模式）保持可用。
 
 ### 2.3.0 更新：本地参考音频克隆（自定义音色）
 
@@ -71,13 +92,13 @@
 
 ## 1. 安装与首次使用
 
-1. 从 [Releases](https://github.com/YYPDKS1/yuliao-voicechat/releases/latest) 下载 `VoiceChat-Setup-2.3.0.exe.001`、`VoiceChat-Setup-2.3.0.exe.002` 与 `Join-VoiceChat-Installer.ps1`，放在同一目录后运行：
+1. 从 [Releases](https://github.com/YYPDKS1/yuliao-voicechat/releases/latest) 下载 `VoiceChat-Setup-2.5.0.exe.001`、`VoiceChat-Setup-2.5.0.exe.002` 与 `Join-VoiceChat-Installer.ps1`，放在同一目录后运行：
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1
    ```
 
-   脚本会合并分卷并校验 SHA-256，生成 `VoiceChat-Setup-2.3.0.exe`。也可以直接使用本机构建好的 `release/VoiceChat-Setup-2.3.0.exe`。双击安装包，按向导选择安装目录（支持中文路径；可勾选创建桌面快捷方式）。安装完成后会生成桌面 / 开始菜单快捷方式「语聊」，可勾选立即运行。
+   脚本会合并分卷并校验 SHA-256，生成 `VoiceChat-Setup-2.5.0.exe`。也可以直接使用本机构建好的 `release/VoiceChat-Setup-2.5.0.exe`。双击安装包，按向导选择安装目录（支持中文路径；可勾选创建桌面快捷方式）。安装完成后会生成桌面 / 开始菜单快捷方式「语聊」，可勾选立即运行。
    - 预留约 8 GB 磁盘空间（安装目录约 4.1 GB + 安装包临时文件）。
 2. 首次启动默认使用 DeepSeek；如果尚未配置 API Key，会自动弹出「连接 DeepSeek」对话框：粘贴你自己的 DeepSeek API Key（`sk-...`）并点「保存并开始」。
    - 还没有 Key：点对话框里的「获取 DeepSeek API Key」或访问 <https://platform.deepseek.com/api_keys> 创建。
@@ -88,13 +109,26 @@
    - **文字聊天**：在底部输入框输入内容，按 Enter 发送，Shift+Enter 换行。
    - **语音聊天**：点输入框左侧麦克风按钮开始说话；说完停顿约 1.5 秒会自动结束录音（可在设置里关闭），识别完成后自动发送并语音播报回复。
    - **沉浸式语音通话**：点输入框左下角的「语音通话」按钮（或首页的「打个语音电话」卡片）进入全屏通话。像打电话一样直接说，停顿约 0.7 秒自动发送；DeepSeek 回复会边生成边显示为字幕并分句朗读。**思考或说话时直接开口就能打断**（免点击，默认开启），也可以点光球或右侧「打断」按钮；识别中同样可以打断，聆听中点击光球会「立即说完」马上提交。朗读结束后自动重新聆听，连续对话；也可以「暂停 / 继续」，点红色挂断按钮或按 `Esc` 返回聊天；通话记录会完整保存在当前会话中。
+   - **联网搜索**：默认开启，直接正常提问即可——模型会自己判断是否需要联网；需要时输入框上方会出现「联网搜索」状态面板，回答中带可点击的 `[1]` 引用角标并在下方列出参考来源。点击输入框下方「联网搜索」按钮可随时关闭/开启；仅 DeepSeek 官方 `deepseek-flash` 可用，开启「深度思考」后自动升级为深度思考搜索；电脑模式开启时不启用。
    - **电脑模式**：点输入框下方「电脑模式」按钮（显示器图标），阅读确认说明后点「开启电脑模式」。开启后直接发送或说出任务即可，例如“打开计算器，帮我算 128 乘以 36”“在画图里画一个红色圆圈”“打开设置里的蓝牙页面”。任务运行中右下角会显示实时截图与步骤，随时可点「停止」或按 `Ctrl+Alt+Esc` 中止；再点一次「电脑模式」按钮即可关闭。
    - 每条回复下方支持「复制 / 朗读（停止朗读）/ 重新生成」。
 
-> 对话与电脑模式需要连接你配置的模型服务（联网服务商会产生对应 API 额度消耗）；语音识别与语音朗读完全在本机离线完成，语音数据不会上传。
+- 对话与电脑模式需要连接你配置的模型服务（联网服务商会产生对应 API 额度消耗）；语音识别与语音朗读完全在本机离线完成，语音数据不会上传。开启「自动记住对话要点」后，聊天结束时会额外用当前模型在后台提炼长期记忆（同样只发送对话文本到你配置的模型接口，不携带搜索工具）；长期记忆与人设文件只保存在本机。联网搜索走 DeepSeek 官方通道：开启联网搜索且使用 `deepseek-flash` 时，模型会自行判断是否在请求中声明官方 `deepseek_web_search` 工具，搜索关键词与结果由 DeepSeek 服务端处理，应用只把回答正文、引用与来源保存在本机对话历史中，不直接抓取网页。
 
 ## 2. 功能一览
 
+- **联网搜索（2.5.0，DeepSeek 官方通道）**：
+  - **按需搜索**：向 DeepSeek 官方 Chat Completions 声明服务端工具 `deepseek_web_search`（不设置 `tool_choice`），由模型自行判断是否搜索、搜什么；普通问题不搜索。开启深度思考后自动升级为深度思考搜索，可多步搜索、打开网页与页内查找。
+  - **可用条件**：仅 DeepSeek 官方服务的 `deepseek-flash` 模型（OpenAI 兼容协议）启用；自定义 API / 其他服务商 / Pro / Anthropic 自动跳过且不报错，输入框开关呈灰色并说明原因。服务端返回联网工具不支持错误时映射为中文提示。
+  - **开关与入口**：输入框工具栏「联网搜索」按钮（默认开启，可一键开关并持久化到 `config.json` 的 `web_search_enabled`）；「设置 → 模型与 API」中同样提供开关与说明；电脑模式开启时按钮置灰并提示不可用。
+  - **搜索过程面板**：消息中实时显示「正在联网搜索 / 正在深度思考搜索」、搜索关键词、打开网页、页内查找、结果数量与失败原因；正文开始时自动收起，结束后摘要显示搜索次数、来源数与「已联网搜索」。沉浸式语音通话中显示「正在联网搜索：…」状态胶囊。
+  - **引用与参考来源**：官方 `annotations` 按 Unicode 码点位置渲染为正文内联 `[1]` `[2]` 引用角标（点击新窗口打开），回答下方展示编号「参考来源」卡片（标题、站点、摘要与 URL）；没有引用时也列出搜索来源。复制与朗读使用不含角标标记的原始正文。
+  - **边界**：DeepSeek 官方联网工具不能与电脑模式的 function tools 同时声明，电脑模式运行时自动不启用搜索；后台记忆提炼请求不携带任何搜索工具；官方多轮规则下搜索结果不进入后续上下文，后续仅发送回答正文。
+- **全局长期记忆与自定义人设（2.4.0）**：
+  - **跨会话记忆**：记忆保存在 `memory/memories.json` 并同步生成 `memory/MEMORY.md`；每轮文字对话、语音通话与电脑模式都会把当前记忆注入系统提示词。支持置顶、6 类分类、搜索、内联编辑、删除与清空全部，最多 200 条、单条 300 字。
+  - **自动提炼与显式记住**：普通聊天结束后由当前模型在后台提炼「我叫什么、喜欢什么、有什么重要事项」等长期信息并去重合并（不阻塞回复，电脑模式不自动提炼）；说「记住：……」立即写入。记忆总开关与自动记住开关位于「设置 → 人设与记忆」。
+  - **内置 5 套人设 + 自建角色**：内置默认语聊助手、晚晚（成熟御姐）、南栀（治愈陪伴）、小满（元气活泼）、书言（儒雅理性），可复制后修改；自定义人设可填写名称、标签、简介、性格与设定、说话方式、角色边界与开场白，最多 50 个，支持编辑与删除。当前人设同步为 `personas/SOUL.md`；删除当前启用的自定义人设自动回退默认人设。
+  - **界面联动**：非默认人设会在空状态显示专属开场白与简介，顶栏显示人设徽标与「记忆 N」；新增/更新记忆时弹出提示并实时刷新计数。所有记忆与人设数据只保存在本机。
 - **多服务商与自定义 API（2.1.0）**：
   - **内置服务商**：DeepSeek、OpenAI、Anthropic Claude（原生）、Gemini、xAI Grok、Groq、OpenRouter、Together AI、Fireworks AI、DeepInfra、Mistral AI、Perplexity、硅基流动、阿里云百炼、月之暗面 Kimi、智谱 BigModel、火山方舟、百度千帆、腾讯混元、MiniMax、讯飞星火、阶跃星辰、零一万物、百川、Ollama、LM Studio、vLLM、自定义 API。
   - **协议与地址**：每个服务商内置官方 Base URL 与协议；Anthropic 走原生 `/v1/messages`（`x-api-key` 鉴权、流式 thinking / text / tool_use），其余走 OpenAI 兼容 `/chat/completions`；自定义 API 可填写任意 Base URL（支持带 query 的 Azure 风格地址）并选择 OpenAI 兼容或 Anthropic 原生协议。
@@ -144,6 +178,8 @@
 | 后端运行日志 | `%APPDATA%\VoiceChat\logs\backend.log`（可在设置 → 通用 → 查看运行日志） |
 | 本地模型 | 安装目录 `resources\models\`（SenseVoice 约 229 MB + Breeze TTS 2 权重约 3.4 GB） |
 | 参考克隆音色 | `%APPDATA%\VoiceChat\data\voices\voices.json` 与 `voices\audio\<id>.wav`（24 kHz 单声道参考音频；Breeze 锚点在 `%LOCALAPPDATA%\VoiceChat\engine\breeze-voices\<id>.breeze`） |
+| 全局长期记忆 | `%APPDATA%\VoiceChat\data\memory\memories.json` 与可读镜像 `memory\MEMORY.md`（仅存本机） |
+| 自定义人设 | `%APPDATA%\VoiceChat\data\personas\personas.json` 与当前人设镜像 `personas\SOUL.md`（仅存本机） |
 | Breeze 推理运行时 | 安装目录 `resources\breeze\`（`breeze-server.exe`、`libbreeze.dll` 等，约 115 MB） |
 
 - 因 sherpa-onnx 与 Breeze 运行时无法直接加载中文路径，安装目录含中文时，首次启动会在 `%LOCALAPPDATA%\VoiceChat\engine\` 下为模型与运行时建立目录联接（junction，不额外占用磁盘空间）；若目录联接创建失败会退回复制到本机目录。
@@ -151,6 +187,7 @@
 - 语音识别：只在本机把麦克风音频交给 SenseVoice 转文字。
 - 语音合成：只在本机由 Breeze TTS 2 合成音频（后端通过 `127.0.0.1` 随机端口的本地子进程推理）并播放，不经过网络。
 - 模型服务请求：只发送最近的对话文本（不含音频），发送到你当前配置的服务商 Base URL；电脑模式下会把当前显示器截图（JPEG 压缩，默认最长边 1600 像素）连同任务文本和工具结果发送到该服务商地址；截图只保留在当前任务内存中用于多轮观察与界面预览，不会写入对话历史、配置或本地文件。**开启电脑模式前请先关闭或遮挡屏幕上的密码、验证码、聊天记录、网银等敏感内容**；任务结束后建议关闭电脑模式。
+- 联网搜索：仅在使用 DeepSeek 官方 `deepseek-flash` 且开启联网搜索时，应用在请求中声明官方服务端工具 `deepseek_web_search`，由模型决定是否调用；搜索关键词、网页抓取与结果处理全部由 DeepSeek 服务端完成，应用本身不直接访问外部网站。应用只保存模型回答正文、引用标记（URL/标题/位置）与来源列表在本机对话历史中，用于展示引用与参考来源，不额外写入缓存文件；后台记忆提炼、模型连接测试与电脑模式请求均不携带搜索工具。
 - 切换服务商或 Base URL 后，旧接口的 API Key 不会随草稿发送到新地址；保存新配置时未填写新 Key 会自动清除旧 Key。
 
 ## 4. 常见问题
@@ -167,6 +204,10 @@
 - **电脑模式提示“已切换到 DeepSeek V4.1 Flash”**：`DeepSeek V4 Pro · 思考` 不支持图片输入与工具调用，开启电脑模式时会自动切到支持看图的 `DeepSeek V4.1 Flash`；切回 `Pro` 时电脑模式会自动关闭并提示。
 - **电脑模式点击没生效 / 输错窗口**：确认没有最小化或被其他窗口遮挡；模型会根据每步操作后的最新截图重新判断，应用启动后也会自动把新窗口切到前台。如遇高 DPI 或缩放异常，可先让模型点击明显的大按钮或改用快捷键。任务卡住时按 `Esc`、点红色「停止」或按全局快捷键 `Ctrl+Alt+Esc` 立即中止。
 - **电脑模式安全吗**：所有鼠标键盘操作只在本机执行，但模型会依据屏幕截图决策。开启前请清理敏感窗口；删除、发送、付款等敏感操作模型应先向你确认，仍建议全程留意屏幕，不要离开。可在任务完成后立即关闭电脑模式。
+- **联网搜索为什么是灰色的 / 没有触发搜索？** 联网搜索只走 DeepSeek 官方通道，仅支持 DeepSeek 官方服务的 `deepseek-flash`（OpenAI 兼容协议）。如果你选了自定义 API、其他服务商、`deepseek-v4-pro` 或 Anthropic 协议，联网搜索会自动跳过且不报错，输入框按钮会变灰，点击可看到原因提示。即使开关开启且模型支持，也由模型自己判断是否需要搜索——普通闲聊、常识问答可能不会搜索；询问新闻、天气、价格等时效信息或明确要求“联网搜索一下”更容易触发。电脑模式运行时因官方工具互斥会临时禁用联网搜索。
+- **联网搜索会额外收费吗？** DeepSeek 官方服务端联网工具本身不计费，只按模型 Token 计费（含搜索过程中模型多轮思考与引用回答产生的 Token）；具体以 DeepSeek 官方计费说明为准。
+- **联网搜索为什么没有来源 / 引用？** 只有当模型实际调用官方搜索工具并返回 URL 引用时才会显示搜索面板与参考来源；模型判断不需要搜索时不会出现搜索过程与来源卡片。若搜索失败，面板里会显示失败步骤与错误码。
+- **电脑模式能同时联网搜索吗？** 目前不能。DeepSeek 官方联网工具与电脑模式的 function tools 不能在同一次请求中同时声明（官方会返回 400），因此电脑模式开启时自动不启用联网搜索；退出电脑模式后会自动恢复。
 - **提示 Key 无效 / 余额不足 / 限流**：请到对应服务商的控制台检查 API Key 与账户余额；在「设置 → 模型与 API」点「测试连接」可立即验证当前服务商、地址、Key 与模型。切换服务商后需要重新填写该服务商的 Key（旧 Key 不会跨接口发送）。
 - **获取模型列表失败**：先确认 Base URL 以 `http://` 或 `https://` 开头且填写的是接口根地址（OpenAI 兼容通常以 `/v1` 结尾，Anthropic 原生填 `https://api.anthropic.com` 即可）；部分服务商不开放 `/models` 接口或需要特定 Key 权限，此时仍可手动填写模型名称。DeepSeek 获取失败会自动回退显示常用预设模型。
 - **自定义 API / 本地模型怎么填**：服务商选「自定义 API」，填写接口根地址（如 `http://127.0.0.1:11434/v1`、`https://your-gateway.example.com/v1`），选择协议（绝大多数中转与自建服务选「OpenAI 兼容」，Claude 镜像选「Anthropic 原生」），需要鉴权时填 Key，不需要可留空；点「获取模型列表」选择模型后先「测试连接」，通过再点「保存设置」。电脑模式需要所选模型支持图片输入与工具调用。
@@ -196,7 +237,7 @@
 ├─ backend/                 Python 本地服务（FastAPI + WebSocket + sherpa-onnx + Breeze TTS 2）
 │  ├─ server.py             入口：/health、/api/*、/ws 协议、电脑模式 agent loop
 │  ├─ engine.py             SenseVoice 识别 + Breeze TTS 2 子进程管理与流式合成
-│  ├─ llm.py                多协议（OpenAI 兼容 / Anthropic 原生）流式客户端、模型列表、测试连接与错误映射
+│  ├─ llm.py                多协议（OpenAI 兼容 / Anthropic 原生）流式客户端、模型列表、测试连接、DeepSeek 官方联网搜索工具声明与 SSE 解析、错误映射
 │  ├─ providers.py          24+ 服务商目录、默认地址、协议、Key 要求与常用模型
 │  ├─ computer.py           Windows 截屏、鼠标键盘注入、窗口/应用控制与 10 个电脑工具定义
 │  ├─ config.py / text_utils.py
@@ -207,12 +248,12 @@
 │  ├─ App.tsx               全局状态、WS 流式对话、自动朗读、会话管理、语音通话状态机、电脑模式与打断控制
 │  ├─ components/           Sidebar / Composer / MessageItem / SettingsModal / VoiceCallOverlay / VoiceOrb / ComputerModeDialog / ComputerDock 等
 │  ├─ hooks/                useRecorder（16k 录音+VAD+约束回退）、useCallAudio（常开麦克风+VAD+语音打断）、useSpeech（流式分句 TTS+预缓冲+倍速+完成回调）
-│  └─ lib/                  BackendClient、音频编码、本地存储、格式化
+│  └─ lib/                  BackendClient、音频编码、本地存储、格式化、联网搜索引用与来源整理（search.ts）
 ├─ electron/                主进程 main.cjs（含 Ctrl+Alt+Esc 全局停止与多鼠标透明浮层窗口）、preload.cjs、mouse-overlay.html / mouse-overlay-preload.cjs
 ├─ scripts/                 make_icon.py / build-backend.mjs / prepare-models.mjs / fetch-breeze.mjs / build-installer.mjs + build-installer.iss / PyInstaller spec
 ├─ packaging/               PyInstaller 产出的后端、Breeze 运行时与裁剪后的模型（构建中间产物，约 3.8 GB，不入 Git）
 ├─ build/                   图标与构建日志（图标入库，安装器与日志忽略）
-├─ release/                 VoiceChat-Setup-2.3.0.exe 安装包（不纳入 Git，见 Releases）
+├─ release/                 VoiceChat-Setup-2.5.0.exe 安装包（不纳入 Git，见 Releases）
 ├─ tests/                   e2e.mjs（开发版全量 E2E）、e2e_installed.mjs（安装版冒烟）
 ├─ tools/                   mock_deepseek.py、test_packaged_backend.py、build_preset_voices.py、integration_real.py
 ├─ docs/                    官网静态站点（GitHub Pages 从 main 分支 /docs 发布）
@@ -234,8 +275,8 @@
 
 安装包约 3.41 GiB，超过 GitHub Release 单个附件 2 GB 的限制，因此 Releases 中提供两个分卷：
 
-- `VoiceChat-Setup-2.3.0.exe.001`
-- `VoiceChat-Setup-2.3.0.exe.002`
+- `VoiceChat-Setup-2.5.0.exe.001`
+- `VoiceChat-Setup-2.5.0.exe.002`
 - `Join-VoiceChat-Installer.ps1`（仓库内路径为 `scripts/Join-VoiceChat-Installer.ps1`）
 
 把三者放在同一目录后运行：
@@ -244,7 +285,7 @@
 powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1
 ```
 
-脚本按顺序合并分卷，校验文件大小与 SHA-256（`49EB935D…BB2C8E3E`，完整值见 `release/SHA256SUMS-2.3.0.txt`），成功后会生成可直接安装的 `VoiceChat-Setup-2.3.0.exe`。已存在同名文件时加 `-Force` 覆盖。
+脚本按顺序合并分卷，校验文件大小与 SHA-256（`2F82B9F2…DDD050E8`，完整值见 `release/SHA256SUMS-2.5.0.txt`），成功后会生成可直接安装的 `VoiceChat-Setup-2.5.0.exe`。已存在同名文件时加 `-Force` 覆盖。
 
 ### 本地开发
 
@@ -277,11 +318,11 @@ npm run dev
 ### 测试
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest backend\tests -q   # 后端 77 项测试（含多服务商/多协议、音色锚点、本地参考音频克隆与 40 路多鼠标通道）
-node tests\e2e.mjs                                      # 开发版完整 E2E（21 步，含多服务商、参考音频克隆、语音通话、电脑模式与多鼠标并发/桌面浮层）
-.\.venv\Scripts\python.exe tools\test_packaged_backend.py   # 冻结后端 + 裁剪模型 + 模型列表/连接测试 + 自定义音色克隆 + 电脑模式 + 多鼠标并发冒烟
+.\.venv\Scripts\python.exe -m pytest backend\tests -q   # 后端 95 项测试（含 DeepSeek 官方联网搜索、多服务商/多协议、音色锚点、参考音频克隆、全局记忆与人设、40 路多鼠标通道）
+node tests\e2e.mjs                                      # 开发版完整 E2E（23 步，含联网搜索与引用来源、人设与全局记忆、多服务商、参考音频克隆、语音通话、电脑模式与多鼠标并发/桌面浮层）
+.\.venv\Scripts\python.exe tools\test_packaged_backend.py   # 冻结后端 + 裁剪模型 + 联网搜索 + 人设与记忆 + 模型列表/连接测试 + 自定义音色克隆 + 电脑模式 + 多鼠标并发冒烟
 $env:VOICECHAT_INSTALLED_EXE = 'C:\path\to\VoiceChat.exe'
-node tests\e2e_installed.mjs                            # 安装版冒烟（9 步，需先安装；需在启动前重启 Windows Audio 服务避免音频时钟冻结）
+node tests\e2e_installed.mjs                            # 安装版冒烟（11 步，含联网搜索与人设/全局记忆；需先安装；需在启动前重启 Windows Audio 服务避免音频时钟冻结）
 ```
 
 ### 重新构建安装包
@@ -296,7 +337,7 @@ npm run dist
 
 - `npm run build` 依次执行：`vite build` 产出 `dist-renderer/`；PyInstaller 通过 `scripts/voicechat-backend.spec` 产出 `packaging/backend/voicechat-backend.exe`（含 `_internal/`，并打包 Pillow 用于屏幕截图）；`scripts/prepare-models.mjs` 重建 `packaging/models/`（SenseVoice 运行必需文件约 229 MB + `breeze-tts-2-q8_0.gguf` 约 3.4 GB）与 `packaging/breeze/`（运行时约 115 MB + `preset-voices/` 12 个预烘焙音色锚点），共约 3.8 GB；若 `preset-voices/` 不足 12 个锚点会直接报错提醒重新运行 `tools/build_preset_voices.py`。
 - `npx electron-builder --win dir --x64` 将渲染层、Electron 主进程、冻结后端、Breeze 运行时、音色锚点与模型放进解包目录 `release/win-unpacked/`（约 4.2 GB）。`package.json` 的 `build.electronDist` 指向本机 `node_modules/electron/dist`，打包时直接复用已安装的 Electron 45.8.2，无需重新联网下载。
-- `npm run build:installer`（`scripts/build-installer.mjs`）调用 **Inno Setup 7 x64** 的 `ISCC.exe` 按 `scripts/build-installer.iss` 编译出单文件安装包 `release/VoiceChat-Setup-2.3.0.exe`（中文向导，支持自选安装目录、桌面快捷方式、运行后启动、标准卸载项）。由于 Breeze TTS 2 权重使应用达到约 4.2 GB，超过 NSIS 的 2 GB 限制，1.1.0 起改用 Inno Setup 7（单文件安装包支持接近 4 GB），压缩过程约 10 分钟。
+- `npm run build:installer`（`scripts/build-installer.mjs`）调用 **Inno Setup 7 x64** 的 `ISCC.exe` 按 `scripts/build-installer.iss` 编译出单文件安装包 `release/VoiceChat-Setup-2.5.0.exe`（中文向导，支持自选安装目录、桌面快捷方式、运行后启动、标准卸载项）。由于 Breeze TTS 2 权重使应用达到约 4.2 GB，超过 NSIS 的 2 GB 限制，1.1.0 起改用 Inno Setup 7（单文件安装包支持接近 4 GB），压缩过程约 10 分钟。
 - 首次构建前需准备 Inno Setup 7 编译器（脚本会依次查找环境变量 `INNO_SETUP_ISCC`、`build\innosetup\ISCC.exe` 与系统安装目录）：
 
 ```powershell
@@ -319,10 +360,10 @@ Start-Process -FilePath (Resolve-Path build\innosetup-7.1.1-x64.exe) -Wait -Argu
 
 ## 8. 已验证范围
 
-- 后端 pytest **77 项全部通过**：配置与旧模型迁移、模型预设的视觉标记、DeepSeek 多模态/工具/流式 `tool_calls` 聚合与错误映射、`vision`/`tools` 不支持自动切换、电脑模式 WS 端到端 agent loop（启动应用 → 输入文字 → 总结，截图数 3、步骤 running/done、历史裁剪与工具消息、思考内容）、模型不支持图片时自动切 `deepseek-flash`、达到最大步数强制总结、通话模式系统提示词附加、电脑模式不可用提示、任务取消释放按键、工具参数解析与结果格式化、**多鼠标并发**（通道 ID 映射与 40 路上限校验、`mouse_channels` 配置/重置/列表、单鼠标工具指定子鼠标时保存并恢复主光标、40 路纯移动线程池并发且 `max_concurrency==40`、点击手势串行顺序、取消后全部失败且不残留 busy/pressed、WS `mouse_state` 实时推送与监听器清理）、语音/配置/服务器接口、**音色固定逻辑**（基础描述与风格提示拆分、`voice_id` 锚点命名稳定、锚点只生成一次且跨分句/跨回复复用、自然风格纯克隆不带指导、已有/内置锚点跳过设计、锚点保存失败回退、12 个预设锚点齐全）、**本地参考音频克隆**（自定义音色仓库持久化、24 kHz 重采样与自动 SenseVoice 参考文本、显式参考文本、静音/过短/过长/重名/上限校验、删除时清理音频与 Breeze 锚点、REST 生命周期与 token 校验、WS `synthesize` 走已保存锚点而非音色设计、音频缺失明确报错）、**多服务商与多协议**（24+ 服务商目录、切换服务商与旧 Key 清理、旧配置迁移、自定义接口校验、URL 构建、Anthropic payload/工具/图片/思考、Anthropic 流式 tool_use、Anthropic 模型分页与测试连接、OpenAI 推理模型 `max_tokens` 重试、免 Key 本地接口、鉴权失败与缺 Key 提示、`/api/models` 与草稿 Key 隔离、模型列表回退、多协议连接测试）。
+- 后端 pytest **95 项全部通过**：配置与旧模型迁移、模型预设的视觉标记、**DeepSeek 官方联网搜索**（仅在显式请求且 DeepSeek 官方 `deepseek-flash` 时声明 `deepseek_web_search` 且不带 `tool_choice`；其他服务商/自定义/Pro/Anthropic/存在 function tools 时自动跳过；流式 `server_tool_event` 的 `step_reasoning_done` / `call_started` / `call_completed` 顺序与 started/completed 合并、普通搜索、深度思考搜索的 open_page / find_in_page、`server_tool_calls` 与 `annotations` 来源归一化及缺最终步骤时由实时调用合成；400 不支持错误的中文映射；WS `web_search` 事件转发、`chat_done` 附带 `server_tool_calls`/`annotations`、记忆提炼请求不携带工具、配置开关/模型/服务商门控）、DeepSeek 多模态/工具/流式 `tool_calls` 聚合与错误映射、`vision`/`tools` 不支持自动切换、电脑模式 WS 端到端 agent loop（启动应用 → 输入文字 → 总结，截图数 3、步骤 running/done、历史裁剪与工具消息、思考内容）、模型不支持图片时自动切 `deepseek-flash`、达到最大步数强制总结、通话模式系统提示词附加、电脑模式不可用提示、任务取消释放按键、工具参数解析与结果格式化、**全局记忆与自定义人设**（`MemoryStore` 增删改查/去重/置顶/分类/容量上限/`MEMORY.md` 镜像/`prompt_block` 注入预算与置顶优先/自动提炼解析与显式「记住」分流/`PersonaStore` 5 套内置人设与自定义人设 CRUD/50 个上限/`SOUL.md` 镜像/删除当前人设自动回退默认、`compose_system_prompt` 顺序与记忆开关、REST 路由与 token 校验、WS 聊天注入当前人设与全局记忆及内存事件 `memory_updated`、旧配置兼容）、**多鼠标并发**（通道 ID 映射与 40 路上限校验、`mouse_channels` 配置/重置/列表、单鼠标工具指定子鼠标时保存并恢复主光标、40 路纯移动线程池并发且 `max_concurrency==40`、点击手势串行顺序、取消后全部失败且不残留 busy/pressed、WS `mouse_state` 实时推送与监听器清理）、语音/配置/服务器接口、**音色固定逻辑**（基础描述与风格提示拆分、`voice_id` 锚点命名稳定、锚点只生成一次且跨分句/跨回复复用、自然风格纯克隆不带指导、已有/内置锚点跳过设计、锚点保存失败回退、12 个预设锚点齐全）、**本地参考音频克隆**（自定义音色仓库持久化、24 kHz 重采样与自动 SenseVoice 参考文本、显式参考文本、静音/过短/过长/重名/上限校验、删除时清理音频与 Breeze 锚点、REST 生命周期与 token 校验、WS `synthesize` 走已保存锚点而非音色设计、音频缺失明确报错）、**多服务商与多协议**（24+ 服务商目录、切换服务商与旧 Key 清理、旧配置迁移、自定义接口校验、URL 构建、Anthropic payload/工具/图片/思考、Anthropic 流式 tool_use、Anthropic 模型分页与测试连接、OpenAI 推理模型 `max_tokens` 重试、免 Key 本地接口、鉴权失败与缺 Key 提示、`/api/models` 与草稿 Key 隔离、模型列表回退、多协议连接测试）。
 - 真实输入冒烟：在受控窗口中验证中文 `type_text`、回车、连续输入；真实启动计算器并切换窗口成功。
 - 真实 Breeze 锚点验证：预烘焙 12 个预设锚点后，普通朗读走 `gen direction` 并复用同一 `voice_id`（首句 3.06 秒、下一句 2.05 秒，约 1.2–1.4× 实时）；全新自定义描述首次自动 `gen design` 生成锚点（含生成共 6.63 秒）后转 `gen clone`，第二次同一描述直接复用（1.45 秒）；全程仅自定义首次出现 `design`。
-- 开发版 **21 步 E2E 全部通过**：启动与引擎就绪（含全局快捷键注册校验）、流式文本对话与自动朗读、关闭自动朗读、思考模型与思考面板、手动朗读与中途停止、语音输入（VAD 自动停录 → 本地识别 → 自动发送 → 回复）、停止生成与重新生成、错误卡片与重试、**沉浸式语音通话**（全屏光球、麦克风三档回退、聆听 → 识别 → 流式字幕 → 强制自动朗读、字幕开关、朗读结束后自动续听、暂停 / 继续、第二轮手动打断、`Esc` 挂断）、**免点击语音打断**（不点击任何按钮，检测到开口后出现“已打断，请继续说…”、阶段回到聆听并自动提交下一轮）、**电脑模式**（确认弹窗、`Esc` 取消、确认开启、横幅与提示、发送任务 → 右下角实时浮层与 JPEG 截图 → 3 轮请求图片数 `[1,2,2]`/工具数 `[0,1,2]` → 2 步全部完成、最终回复与「电脑模式」标签、真实启动计算器、关闭电脑模式横幅消失）、**多鼠标并发**（确认弹窗含 40 路说明、4 路虚拟子鼠标并发移动、实时预览徽标「主 1 + 子 4 / 40 路」与主/子指针叠加、Electron 桌面透明浮层真实创建且渲染 4 个子指针并保持可见/置顶/不可聚焦、2 步面板「多鼠标并发 4 路」+「查看鼠标通道 5/40 路」、模型收到的工具 schema 共 12 个且含 `multi_mouse`/`mouse_channels`）、**本地参考音频克隆**（上传 5.6 秒 WAV → 自动识别参考文本「开放时间早上9点至下午5点。」→ 保存自定义音色「E2E 专属音色」→ 校验元数据与 24 kHz 单声道 WAV 文件、`voices/voices.json`、Breeze `.breeze` 锚点 → 卡片显示「参考克隆」与自动识别文本并自动选中 → 试听 → 直接 `/api/tts` 返回有效 WAV → 文本对话后通过 WS 朗读 → 内联确认删除后验证 toast、配置回退默认音色 `zf_008`、列表与音频文件已清理 → 再上传 MP3 参考音频验证同样解码为 5.6 秒 / 24 kHz 单声道 WAV）、设置弹窗（测试连接、12 张音色卡与女声 / 男声筛选、7 种声音风格、选中「晚晚」+「温柔」试听并保存）、**多服务商与自定义 API**（服务商目录 ≥20 项、自定义服务商与 OpenAI/Anthropic 协议切换、无 Key 状态提示、自动获取模型列表 3 个模型并下拉选择、草稿测试连接、保存为自定义接口后顶栏「自定义 API · 当前模型」菜单、免 Key 直接对话、切回 DeepSeek 补 Key 后再次获取模型列表、测试连接并恢复）、深色主题、会话删除与撤销、侧栏折叠、首次启动 Key 引导、清除 Key 后再引导。
-- 冻结后端 + 裁剪模型：重新打包后在中文路径下通过 `/health`（版本 `2.3.0`）、`/api/config`（含 24+ 服务商目录）、`/api/models`（自定义草稿读取 3 个模型）、`/api/test/connection`（自定义草稿连接成功）、`/api/asr`、`/api/tts`（含自定义音色描述）、**本地参考音频克隆**（`POST /api/voices/custom` 自动识别参考文本「开放时间早上9点至下午5点。」→ 校验元数据、`voices/audio/<id>.wav` 与 Breeze `.breeze` 锚点 → 选中后 `/api/tts` 走 `gen clone` 而非 `gen design` → WS `synthesize` 同样走已保存克隆锚点 → `DELETE /api/voices/custom/{id}` 后配置自动回退 `zf_008`、音频与锚点文件均已清理）、WebSocket 文本 `chat`、流式 `synthesize`、**电脑模式**端到端（初始截图 + 2 轮工具调用 + 3 张 1600×900 JPEG 截图 + 步骤完成 + 最终总结，真实打开计算器并清理测试进程）与 **多鼠标并发**端到端（4 路虚拟子鼠标 `multi_mouse` 并发移动、多条 `mouse_state` 实时推送且 `max=40`、`mouse_channels` 列出 5/40 路、最终截图包含 `main + sub-1…sub-4`、模型工具 schema 为 12 个）验证；断言日志显示加载 ≥12 个内置音色锚点、自定义描述生成 `Voice anchor ready`，且所有正式合成都走 `gen clone`/`gen direction` 而非 `gen design`。
-- 安装版（**9 步**）：从 2.3.0 安装包静默安装到中文路径目录，启动打包后端与内置模型、Breeze 运行时、12 个音色锚点，完成「文本对话 + 自动本地朗读（Breeze TTS 2）」「语音输入 → 识别 → 回复」「沉浸式语音通话接听 → 朗读 → 挂断」「**电脑模式**：确认弹窗 → 实时截图浮层 → 3 轮请求 → 2 步完成 → 真实启动计算器 → 步骤面板」「**多鼠标并发**：确认弹窗 40 路说明 → 4 路子鼠标并发移动 → 实时预览「主 1 + 子 4 / 40 路」→ 桌面浮层真实渲染 4 个子指针且可见/置顶/不可聚焦 → 2 步完成」「**本地参考音频克隆**：上传 5.6 秒 WAV → 自动识别文本「开放时间早上9点至下午5点。」→ 试听、保存并校验卡片「本地参考克隆 · 5.6 秒」、`/api/config` 的 `custom_voices` 与 `voice_id`、`voices/voices.json`、24 kHz WAV 与 `.breeze` 锚点 → 文本对话后手动朗读走克隆锚点」「删除当前自定义音色 → 回退 `zf_008`、列表清空并清理音频」验证，确认版本号为 `2.3.0`、全局停止快捷键 `Ctrl+Alt+Esc` 已注册、运行日志显示加载了内置保存音色且所有实际朗读都走 `gen clone`（没有重新设计音色）、启动与资源完整；卸载测试副本并恢复本机原有安装登记。
+- 开发版 **23 步 E2E 全部通过**：启动与引擎就绪（含全局快捷键注册校验）、流式文本对话与自动朗读、关闭自动朗读、思考模型与思考面板、手动朗读与中途停止、语音输入（VAD 自动停录 → 本地识别 → 自动发送 → 回复）、停止生成与重新生成、错误卡片与重试、**全局记忆与自定义人设**（5 张内置人设卡、创建自定义人设「E2E 机械师」并选用、空状态人设 chip 与开场白、顶栏人设徽标、发送含姓名与偏好的句子触发后台自动提炼并弹出长期记忆 toast 与「记忆 2」徽标、设置页检视 2 条自动记忆、手动添加置顶记忆、切换置顶、搜索过滤、内联编辑为「大二学生」、内联确认删除、关闭设置后发送「记住：我周末喜欢去拍照」校验显式写入、读取 `/api/config` 与 `memory/MEMORY.md` / `personas/SOUL.md` 文件并确认 3 条记忆与 `persona_<10hex>`、检查模拟服务收到的系统提示词含「当前人设：E2E 机械师」、`## 全局记忆` 与全部 3 条记忆且自动提炼请求关闭思考，删除当前启用人设后回退 `builtin_default`、`SOUL.md` 清除、3 条记忆保留、顶栏人设徽标消失）、**联网搜索**（默认开关开启；普通消息请求声明 `deepseek_web_search` 且 `has_tools=false`，模型决定不搜时无搜索面板；发送「帮我联网搜索一下宁波今天的天气」→ 面板显示「已联网搜索 · 1 次搜索 · 2 个结果」并可展开看到搜索关键词与来源数、正文内联 `[1]`/`[2]` 引用角标链接至两个来源、下方两张「参考来源」卡片标题与 URL 正确；校验后端最终请求声明官方工具且无 function tools、思考关闭、记忆提炼请求不带搜索工具；点击工具栏开关关闭后再搜索请求不再声明任何工具且无面板；重新开启后设置 → 模型与 API 的联网搜索开关与 DeepSeek 官方说明可见）、**沉浸式语音通话**（全屏光球、麦克风三档回退、聆听 → 识别 → 流式字幕 → 强制自动朗读、字幕开关、朗读结束后自动续听、暂停 / 继续、第二轮手动打断、`Esc` 挂断）、**免点击语音打断**（不点击任何按钮，检测到开口后出现“已打断，请继续说…”、阶段回到聆听并自动提交下一轮）、**电脑模式**（确认弹窗、`Esc` 取消、确认开启、横幅与提示、发送任务 → 右下角实时浮层与 JPEG 截图 → 3 轮请求图片数 `[1,2,2]`/工具数 `[0,1,2]` → 2 步全部完成、最终回复与「电脑模式」标签、真实启动计算器、关闭电脑模式横幅消失）、**多鼠标并发**（确认弹窗含 40 路说明、4 路虚拟子鼠标并发移动、实时预览徽标「主 1 + 子 4 / 40 路」与主/子指针叠加、Electron 桌面透明浮层真实创建且渲染 4 个子指针并保持可见/置顶/不可聚焦、2 步面板「多鼠标并发 4 路」+「查看鼠标通道 5/40 路」、模型收到的工具 schema 共 12 个且含 `multi_mouse`/`mouse_channels`）、**本地参考音频克隆**（上传 5.6 秒 WAV → 自动识别参考文本「开放时间早上9点至下午5点。」→ 保存自定义音色「E2E 专属音色」→ 校验元数据与 24 kHz 单声道 WAV 文件、`voices/voices.json`、Breeze `.breeze` 锚点 → 卡片显示「参考克隆」与自动识别文本并自动选中 → 试听 → 直接 `/api/tts` 返回有效 WAV → 文本对话后通过 WS 朗读 → 内联确认删除后验证 toast、配置回退默认音色 `zf_008`、列表与音频文件已清理 → 再上传 MP3 参考音频验证同样解码为 5.6 秒 / 24 kHz 单声道 WAV）、设置弹窗（测试连接、12 张音色卡与女声 / 男声筛选、7 种声音风格、选中「晚晚」+「温柔」试听并保存）、**多服务商与自定义 API**（服务商目录 ≥20 项、自定义服务商与 OpenAI/Anthropic 协议切换、无 Key 状态提示、自动获取模型列表 3 个模型并下拉选择、草稿测试连接、保存为自定义接口后顶栏「自定义 API · 当前模型」菜单、免 Key 直接对话、切回 DeepSeek 补 Key 后再次获取模型列表、测试连接并恢复）、深色主题、会话删除与撤销、侧栏折叠、首次启动 Key 引导、清除 Key 后再引导。
+- 冻结后端 + 裁剪模型：重新打包后在中文路径下通过 `/health`（版本 `2.5.0`）、`/api/config`（含 24+ 服务商目录、≥5 套人设与记忆列表、`web_search_enabled=true`）、**DeepSeek 官方联网搜索**（WS 请求「帮我联网搜索一下宁波今天的天气」→ 收到 `call_started`/`call_completed` 两个 `web_search` 事件且 completed 带 2 个来源 → `chat_done` 正文「宁波今天晴，气温约 12℃到 18℃。」并附带 `server_tool_calls`（`srvtoolu_mock_search_1`）与 2 条 `annotations`；模拟服务记录该请求声明官方 `deepseek_web_search` 且无 function tools；关闭 `web_search_enabled` 后再请求不再声明任何工具且无搜索事件；重新开启）、**全局记忆与自定义人设**（REST 创建置顶记忆「用户喜欢黑色极简风格」与自定义人设「冻结人设」、PUT 配置选中并启用记忆、校验 `personas/SOUL.md` 与 `memory/MEMORY.md` 写入、WS 聊天时模型系统提示词同时含「当前人设：冻结人设」「全局记忆」与对应内容、删除人设回退 `builtin_default`、清空记忆返回 `deleted==1` 且两份镜像同步更新）、`/api/models`（自定义草稿读取 3 个模型）、`/api/test/connection`（自定义草稿连接成功）、`/api/asr`、`/api/tts`（含自定义音色描述）、**本地参考音频克隆**（`POST /api/voices/custom` 自动识别参考文本「开放时间早上9点至下午5点。」→ 校验元数据、`voices/audio/<id>.wav` 与 Breeze `.breeze` 锚点 → 选中后 `/api/tts` 走 `gen clone` 而非 `gen design` → WS `synthesize` 同样走已保存克隆锚点 → `DELETE /api/voices/custom/{id}` 后配置自动回退 `zf_008`、音频与锚点文件均已清理）、WebSocket 文本 `chat`、流式 `synthesize`、**电脑模式**端到端（初始截图 + 2 轮工具调用 + 3 张 1600×900 JPEG 截图 + 步骤完成 + 最终总结，真实打开计算器并清理测试进程）与 **多鼠标并发**端到端（4 路虚拟子鼠标 `multi_mouse` 并发移动、多条 `mouse_state` 实时推送且 `max=40`、`mouse_channels` 列出 5/40 路、最终截图包含 `main + sub-1…sub-4`、模型工具 schema 为 12 个）验证；断言日志显示加载 ≥12 个内置音色锚点、自定义描述生成 `Voice anchor ready`，且所有正式合成都走 `gen clone`/`gen direction` 而非 `gen design`。
+- 安装版（**11 步**）：从 2.5.0 安装包静默安装到中文路径目录，启动打包后端与内置模型、Breeze 运行时、12 个音色锚点，完成「文本对话 + 自动本地朗读（Breeze TTS 2）」「语音输入 → 识别 → 回复」「沉浸式语音通话接听 → 朗读 → 挂断」「**电脑模式**：确认弹窗 → 实时截图浮层 → 3 轮请求 → 2 步完成 → 真实启动计算器 → 步骤面板」「**多鼠标并发**：确认弹窗 40 路说明 → 4 路子鼠标并发移动 → 实时预览「主 1 + 子 4 / 40 路」→ 桌面浮层真实渲染 4 个子指针且可见/置顶/不可聚焦 → 2 步完成」「**本地参考音频克隆**：上传 5.6 秒 WAV → 自动识别文本「开放时间早上9点至下午5点。」→ 试听、保存并校验卡片「本地参考克隆 · 5.6 秒」、`/api/config` 的 `custom_voices` 与 `voice_id`、`voices/voices.json`、24 kHz WAV 与 `.breeze` 锚点 → 文本对话后手动朗读走克隆锚点」「删除当前自定义音色 → 回退 `zf_008`、列表清空并清理音频」「**安装版全局记忆与自定义人设**：创建并选用「安装版人设」（自定义开场白在空状态生效）→ 发送含姓名与偏好的句子触发自动提炼并校验「记忆 2」→ 读取 `personas/SOUL.md` 与 `memory/MEMORY.md` → 再发「你还记得我叫什么吗？」确认两轮分别注入当前人设与全局记忆 → 删除当前人设回退默认并清空全部记忆，SOUL.md / MEMORY.md 不再含对应内容、顶栏徽标消失」「**安装版联网搜索**：默认开关开启，普通消息不出现搜索面板；发送联网搜索请求后展示搜索面板、正文 `[1]`/`[2]` 内联引用与两张参考来源卡片；模拟服务记录声明官方 `deepseek_web_search` 且无 function tools、记忆提炼请求不带搜索工具；关闭开关后再搜索不再声明工具且无面板；重新开启后 `/api/config` 保持 `web_search_enabled=true`」验证，确认版本号为 `2.5.0`、全局停止快捷键 `Ctrl+Alt+Esc` 已注册、运行日志显示加载了内置保存音色且所有实际朗读都走 `gen clone`（没有重新设计音色）、启动与资源完整；卸载测试副本并恢复本机原有安装登记。
 - 说明：上线验证使用本地 Mock 服务模拟 OpenAI 兼容接口、模型列表与工具调用；真实服务商对话与电脑操作需要你安装后选择服务商并填入自己的 API Key（本地模型与免鉴权的自定义接口可直接使用）。

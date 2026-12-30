@@ -24,6 +24,49 @@ COMPUTER_FINAL = "已经帮你打开计算器，并输入了测试文字。电�
 
 MULTI_MOUSE_FINAL = "多鼠标并发完成：主鼠标与 4 个子鼠标已同时移动到目标位置。"
 
+SEARCH_REPLY = "宁波今天晴，气温约 12℃到 18℃。"
+SEARCH_QUERY = "宁波今天天气"
+SEARCH_SOURCES = [
+    {
+        "type": "url",
+        "url": "https://weather.example/nb",
+        "title": "宁波天气预报",
+        "snippet": "宁波今天晴，气温 12℃到 18℃，空气质量良。",
+        "site_name": "宁波气象",
+        "site_icon": "https://weather.example/favicon.ico",
+        "published_at": "2026-12-30",
+    },
+    {
+        "type": "url",
+        "url": "https://forecast.example/nb",
+        "title": "宁波一周天气与出行建议",
+        "snippet": "今天晴到多云，偏北风 3 级，昼夜温差较大。",
+        "site_name": "城市天气网",
+        "site_icon": "",
+        "published_at": "2026-12-30",
+    },
+]
+SEARCH_ANNOTATIONS = [
+    {
+        "type": "url_citation",
+        "url_citation": {
+            "url": "https://weather.example/nb",
+            "title": "宁波天气预报",
+            "start_index": 0,
+            "end_index": 5,
+        },
+    },
+    {
+        "type": "url_citation",
+        "url_citation": {
+            "url": "https://forecast.example/nb",
+            "title": "宁波一周天气与出行建议",
+            "start_index": 6,
+            "end_index": 13,
+        },
+    },
+]
+
 STATE: dict[str, Any] = {"requests": []}
 
 
@@ -62,7 +105,14 @@ async def chat_completions(request: Request):
     thinking = isinstance(body.get("thinking"), dict) and body["thinking"].get("type") == "enabled"
     messages = body.get("messages") or []
     tools = body.get("tools") if isinstance(body.get("tools"), list) else []
-    has_tools = bool(tools)
+    function_tools = [t for t in tools if isinstance(t, dict) and isinstance(t.get("function"), dict)]
+    server_tools = [
+        t.get("type")
+        for t in tools
+        if isinstance(t, dict) and not isinstance(t.get("function"), dict) and isinstance(t.get("type"), str)
+    ]
+    has_tools = bool(function_tools)
+    web_search_declared = "deepseek_web_search" in server_tools
     tool_count = sum(1 for m in messages if isinstance(m, dict) and m.get("role") == "tool")
     system_text = "\n".join(
         _text_of(m.get("content")) for m in messages if isinstance(m, dict) and m.get("role") == "system"
@@ -77,6 +127,7 @@ async def chat_completions(request: Request):
         _text_of(m.get("content")) for m in messages if isinstance(m, dict) and m.get("role") == "user"
     )
     multi_mouse_task = "多鼠标并发测试" in all_user_text
+    memory_extract = "【长期记忆整理】" in system_text or "【长期记忆整理】" in last_user
 
     STATE["requests"].append(
         {
@@ -84,15 +135,21 @@ async def chat_completions(request: Request):
             "stream": stream,
             "thinking": thinking,
             "has_tools": has_tools,
+            "tools_declared": bool(tools),
+            "server_tools": server_tools,
+            "web_search_declared": web_search_declared,
             "tool_count": tool_count,
             "tool_names": [
                 t.get("function", {}).get("name")
-                for t in tools
-                if isinstance(t, dict) and isinstance(t.get("function"), dict)
+                for t in function_tools
             ],
             "image_count": _image_count(messages),
             "computer_prompt": "电脑模式" in system_text,
             "voice_call_prompt": "实时语音通话" in system_text,
+            "memory_prompt": "## 全局记忆" in system_text,
+            "persona_prompt": "## 当前人设" in system_text,
+            "memory_extract": memory_extract,
+            "system_text": system_text[:6000],
             "last_user": last_user[:200],
             "time": time.time(),
         }
@@ -124,35 +181,69 @@ async def chat_completions(request: Request):
 
         return StreamingResponse(err_stream(), media_type="text/event-stream")
 
+    if memory_extract:
+        ops: dict[str, Any] = {"add": [], "update": [], "remove": []}
+        if "我叫林舟" in last_user:
+            ops["add"].append({"content": "用户叫林舟", "category": "用户画像", "pinned": True})
+        if "黑色" in last_user:
+            ops["add"].append({"content": "用户喜欢黑色极简风格", "category": "偏好", "pinned": False})
+        extracted_reply = json.dumps(ops, ensure_ascii=False)
+    else:
+        extracted_reply = ""
+
     computer_mode = has_tools or tool_count > 0
+    search_requested = (
+        web_search_declared
+        and not memory_extract
+        and not computer_mode
+        and any(k in last_user for k in ("联网搜索", "搜索一下", "帮我搜索"))
+    )
     reply = DEFAULT_REPLY
-    if computer_mode:
+    if memory_extract:
+        reply = extracted_reply
+    elif search_requested:
+        reply = SEARCH_REPLY
+    elif computer_mode:
         reply = MULTI_MOUSE_FINAL if multi_mouse_task else COMPUTER_FINAL
     elif "简短" in last_user:
         reply = "好的，这是简短回复。"
     reasoning = "用户正在测试语音链路，我需要给出一个清晰、口语化而且适合朗读的回答。"
 
     async def gen():
-        async def send(delta: dict[str, Any], finish: str | None = None):
+        async def send(
+            delta: dict[str, Any],
+            finish: str | None = None,
+            server_tool_event: dict[str, Any] | None = None,
+        ):
+            choice: dict[str, Any] = {"index": 0, "delta": delta, "finish_reason": finish}
+            if server_tool_event is not None:
+                choice["server_tool_event"] = server_tool_event
             chunk = {
                 "id": "mock-chatcmpl-1",
                 "object": "chat.completion.chunk",
                 "created": int(time.time()),
                 "model": model,
-                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+                "choices": [choice],
             }
             return f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
 
         async def finish_stream():
             usage = {
+                "prompt_tokens": 42,
+                "completion_tokens": 60,
+                "total_tokens": 102,
+            }
+            if search_requested:
+                usage["server_tool_use"] = {"tool_search": 1, "tool_fetch": 0, "tool_image_search": 0}
+            payload = {
                 "id": "mock-chatcmpl-1",
                 "object": "chat.completion.chunk",
                 "created": int(time.time()),
                 "model": model,
                 "choices": [],
-                "usage": {"prompt_tokens": 42, "completion_tokens": 60, "total_tokens": 102},
+                "usage": usage,
             }
-            yield f"data: {json.dumps(usage, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
             yield "data: [DONE]\n\n"
 
         async def send_tool_call(call_id: str, name: str, args: dict[str, Any]):
@@ -206,6 +297,52 @@ async def chat_completions(request: Request):
                     yield item
                 return
             # tool_count >= 2, or force_final without tools: deliver the summary.
+
+        if search_requested:
+            call_started = {
+                "index": 0,
+                "id": "srvtoolu_mock_search_1",
+                "type": "deepseek_web_search",
+                "kind": "search",
+                "action": {"type": "search", "queries": [SEARCH_QUERY]},
+            }
+            if thinking:
+                for i in range(0, len(reasoning), 8):
+                    yield await send({"reasoning_content": reasoning[i : i + 8]})
+                    await asyncio.sleep(0.02)
+                yield await send({}, server_tool_event={"type": "step_reasoning_done", "step": 1})
+            yield await send({}, server_tool_event={"type": "call_started", "step": 1, "call": call_started})
+            await asyncio.sleep(0.45)
+            call_completed = {
+                **call_started,
+                "status": "completed",
+                "sources": SEARCH_SOURCES,
+            }
+            yield await send({}, server_tool_event={"type": "call_completed", "step": 1, "call": call_completed})
+            await asyncio.sleep(0.12)
+            for i in range(0, len(reply), 5):
+                yield await send({"content": reply[i : i + 5]})
+                await asyncio.sleep(0.03)
+            final_delta = {
+                "content": "",
+                "server_tool_calls": [
+                    {
+                        "index": 0,
+                        "reasoning_content": "",
+                        "calls": [
+                            {
+                                **call_completed,
+                                "index": 0,
+                            }
+                        ],
+                    }
+                ],
+                "annotations": SEARCH_ANNOTATIONS,
+            }
+            yield await send(final_delta, finish="stop")
+            async for item in finish_stream():
+                yield item
+            return
 
         if thinking:
             for i in range(0, len(reasoning), 8):

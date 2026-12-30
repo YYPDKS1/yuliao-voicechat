@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import urlparse
 
+from memory import BUILTIN_PERSONA_IDS, DEFAULT_PERSONA_ID, is_builtin_persona_id, is_custom_persona_id
 from providers import (
     CUSTOM_PROVIDER_ID,
     DEFAULT_PROVIDER_ID,
@@ -21,7 +22,7 @@ from providers import (
     public_providers,
 )
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.5.0"
 
 CUSTOM_VOICE_ID_PATTERN = r"^custom_[0-9a-f]{10}$"
 
@@ -246,6 +247,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auto_stop": True,
     "asr_language": "auto",
     "call_barge_in": True,
+    "persona_id": DEFAULT_PERSONA_ID,
+    "memory_enabled": True,
+    "memory_auto_capture": True,
+    "web_search_enabled": True,
 }
 
 ALLOWED_LANGUAGES = ("auto", "zh", "en", "ja", "ko", "yue")
@@ -304,7 +309,12 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 class ConfigStore:
-    def __init__(self, data_dir: Path, custom_voice_ids: Iterable[str] | None = None):
+    def __init__(
+        self,
+        data_dir: Path,
+        custom_voice_ids: Iterable[str] | None = None,
+        persona_ids: Iterable[str] | None = None,
+    ):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.path = self.data_dir / "config.json"
@@ -312,6 +322,9 @@ class ConfigStore:
         self._custom_voice_ids: set[str] = {
             str(v) for v in (custom_voice_ids or []) if is_custom_voice_id(v)
         }
+        self._persona_ids: set[str] = {str(p) for p in BUILTIN_PERSONA_IDS}
+        if persona_ids is not None:
+            self._persona_ids.update(str(p) for p in persona_ids if is_builtin_persona_id(p) or is_custom_persona_id(p))
         self._config = copy.deepcopy(DEFAULT_CONFIG)
         self.load()
 
@@ -322,12 +335,31 @@ class ConfigStore:
             return True
         return is_custom_voice_id(voice_id) and voice_id in self._custom_voice_ids
 
+    def _persona_allowed(self, persona_id: Any) -> bool:
+        if not isinstance(persona_id, str):
+            return False
+        return persona_id in self._persona_ids or is_builtin_persona_id(persona_id)
+
     def set_custom_voice_ids(self, ids: Iterable[str]) -> None:
         """Sync the set of saved custom voice ids; fall back if the active one vanished."""
         with self._lock:
             self._custom_voice_ids = {str(v) for v in ids if is_custom_voice_id(v)}
             if not self._voice_allowed(self._config.get("voice_id")):
                 self._config["voice_id"] = str(DEFAULT_CONFIG["voice_id"])
+                try:
+                    self._save_locked()
+                except OSError:
+                    pass
+
+    def set_persona_ids(self, ids: Iterable[str]) -> None:
+        """Sync known persona ids; fall back to the default persona if the active one vanished."""
+        with self._lock:
+            self._persona_ids = {str(p) for p in BUILTIN_PERSONA_IDS}
+            self._persona_ids.update(
+                str(p) for p in ids if is_builtin_persona_id(p) or is_custom_persona_id(p)
+            )
+            if not self._persona_allowed(self._config.get("persona_id")):
+                self._config["persona_id"] = DEFAULT_PERSONA_ID
                 try:
                     self._save_locked()
                 except OSError:
@@ -426,10 +458,12 @@ class ConfigStore:
         out["voice_instruction"] = instruction.strip()[:600] if isinstance(instruction, str) else ""
         style = cfg.get("voice_style", out["voice_style"])
         out["voice_style"] = style if style in VOICE_STYLE_BY_ID else "natural"
-        for flag in ("auto_speak", "auto_send", "auto_stop", "call_barge_in"):
+        for flag in ("auto_speak", "auto_send", "auto_stop", "call_barge_in", "memory_enabled", "memory_auto_capture", "web_search_enabled"):
             out[flag] = bool(cfg.get(flag, out[flag]))
         lang = cfg.get("asr_language", out["asr_language"])
         out["asr_language"] = lang if lang in ALLOWED_LANGUAGES else "auto"
+        if self._persona_allowed(cfg.get("persona_id")):
+            out["persona_id"] = cfg["persona_id"]
         return out
 
     def _validate_patch(self, patch: dict[str, Any]) -> dict[str, Any]:
@@ -500,13 +534,17 @@ class ConfigStore:
             if patch["voice_style"] not in VOICE_STYLE_BY_ID:
                 raise ConfigError("未知的声音风格")
             clean["voice_style"] = patch["voice_style"]
-        for flag in ("auto_speak", "auto_send", "auto_stop", "call_barge_in"):
+        for flag in ("auto_speak", "auto_send", "auto_stop", "call_barge_in", "memory_enabled", "memory_auto_capture", "web_search_enabled"):
             if flag in patch:
                 clean[flag] = bool(patch[flag])
         if "asr_language" in patch:
             if patch["asr_language"] not in ALLOWED_LANGUAGES:
                 raise ConfigError("不支持的识别语言")
             clean["asr_language"] = patch["asr_language"]
+        if "persona_id" in patch:
+            if not self._persona_allowed(patch["persona_id"]):
+                raise ConfigError("未知的人设")
+            clean["persona_id"] = patch["persona_id"]
         return clean
 
     # --------------------------------------------------------------- public

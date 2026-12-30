@@ -1,8 +1,8 @@
 {
   "name": "yuliao-voicechat",
-  "version": "2.3.0",
+  "version": "2.5.0",
   "private": true,
-  "description": "语聊 — 支持 DeepSeek、OpenAI、Claude 等 24+ 服务商与自定义 API 的语音聊天桌面应用 + 本地 SenseVoice 语音识别 + Breeze TTS 2 固定音色与本地参考音频克隆 + 随时打断的沉浸式语音通话 + 看屏幕与电脑模式（40 路多鼠标并发）",
+  "description": "语聊 — 支持 DeepSeek、OpenAI、Claude 等 24+ 服务商与自定义 API 的语音聊天桌面应用 + DeepSeek 官方通道联网搜索（模型按需判断，附引用来源）+ 本地 SenseVoice 语音识别 + Breeze TTS 2 固定音色与本地参考音频克隆 + 随时打断的沉浸式语音通话 + 看屏幕与电脑模式（40 路多鼠标并发）+ 类似 OpenClaw 的全局长期记忆与自定义人设",
   "author": "VoiceChat",
   "license": "MIT",
   "type": "module",

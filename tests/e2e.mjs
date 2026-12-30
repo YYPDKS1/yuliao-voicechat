@@ -405,7 +405,6 @@ async function main() {
         beforeAssistants,
         { timeout: 10000 },
       );
-      await shot(page, '05a-streaming.png');
       await page.locator('.send-btn.stop-btn').click();
       await waitStreamDone(page);
       let last = page.locator('.msg-assistant').last();
@@ -973,6 +972,374 @@ async function main() {
       await shot(page, '13-sidebar-collapsed.png');
       await page.locator('.topbar-sidebar-btn').click();
       await page.waitForFunction(() => !document.querySelector('.sidebar.sidebar-collapsed'), null, { timeout: 3000 });
+    });
+
+    await step('全局记忆与自定义人设：创建并选用人设、自动/显式记忆、增删改查与持久化', async () => {
+      // Start from an empty conversation so the persona greeting is visible.
+      await page.locator('.new-chat-btn').click();
+      await page.waitForSelector('.empty-state', { timeout: 4000 });
+
+      await page.locator('.foot-btn').click();
+      await page.waitForSelector('.settings-modal', { timeout: 5000 });
+      await page.locator('.settings-tab', { hasText: '人设与记忆' }).click();
+      await page.waitForSelector('.persona-card', { timeout: 5000 });
+      assert.equal(await page.locator('.persona-card').count(), 5);
+      const personaSectionText = await page.locator('.persona-section').innerText();
+      assert.match(personaSectionText, /当前人设/);
+      assert.match(personaSectionText, /内置/);
+      await page.locator('.persona-section').scrollIntoViewIfNeeded();
+      await sleep(250);
+      await shot(page, '25-settings-persona.png');
+
+      await page.locator('[data-testid="new-persona-btn"]').click();
+      await page.waitForSelector('[data-testid="persona-builder"]', { timeout: 3000 });
+      await page.locator('#persona-name').fill('E2E 机械师');
+      await page.locator('#persona-tagline').fill('冷静幽默 · 机械师');
+      await page.locator('#persona-desc').fill('外冷内热的机械师伙伴，专门给用户出主意。');
+      await page.locator('#persona-prompt').fill('你叫阿澈，是一名冷静幽默的机械师，说话简短直接，喜欢用比喻解释复杂问题。');
+      await page.locator('#persona-style').fill('称呼用户为老板，句子简短，偶尔开个小玩笑。');
+      await page.locator('#persona-boundaries').fill('不编造事实，不确定时直接说不确定。');
+      await page.locator('#persona-greeting').fill('老板，今天想修点什么？');
+      await page.locator('[data-testid="save-persona-btn"]').click();
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.persona-card .persona-name')).some((el) => el.textContent === 'E2E 机械师'),
+        null,
+        { timeout: 8000 },
+      );
+      const newPersonaCard = page.locator('.persona-card').filter({ hasText: 'E2E 机械师' });
+      assert.equal(await newPersonaCard.getAttribute('aria-checked'), 'true');
+      assert.match(await newPersonaCard.innerText(), /自定义/);
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('已保存人设')),
+        null,
+        { timeout: 5000 },
+      );
+      assert.equal(await page.locator('#persona-name').count(), 0);
+
+      await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/api/config') && r.request().method() === 'PUT'),
+        page.locator('.settings-foot .btn-primary').click(),
+      ]);
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('设置已保存')),
+        null,
+        { timeout: 5000 },
+      );
+      await page.locator('.modal-close-inline').click();
+      await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+
+      // The custom persona reaches the empty state and top bar.
+      await page.waitForSelector('[data-testid="empty-persona-chip"]', { timeout: 5000 });
+      assert.match(await page.locator('[data-testid="empty-persona-chip"]').innerText(), /E2E 机械师/);
+      assert.equal((await page.locator('.empty-hero h1').innerText()).trim(), '老板，今天想修点什么？');
+      assert.match(await page.locator('.topbar-persona-pill').innerText(), /E2E 机械师/);
+      await sleep(250);
+      await shot(page, '25b-persona-empty.png');
+
+      // A normal chat triggers background memory extraction in the mock model.
+      await sendText(page, '我叫林舟，最喜欢黑色极简的设计。');
+      await waitStreamDone(page);
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => /已记入.*长期记忆/.test(el.textContent || '')),
+        null,
+        { timeout: 15000 },
+      );
+      await page.waitForSelector('[data-testid="memory-pill"]', { timeout: 5000 });
+      assert.match(await page.locator('[data-testid="memory-pill"]').innerText(), /记忆 2/);
+
+      // Manage memories in settings: list, manual add, pin, search, edit, delete.
+      await page.locator('.foot-btn').click();
+      await page.waitForSelector('.settings-modal', { timeout: 5000 });
+      await page.locator('.settings-tab', { hasText: '人设与记忆' }).click();
+      await page.waitForSelector('.memory-list', { timeout: 5000 });
+      await page.waitForFunction(() => document.querySelectorAll('.memory-item').length === 2, null, { timeout: 5000 });
+      let listText = await page.locator('.memory-list').innerText();
+      assert.match(listText, /用户叫林舟/);
+      assert.match(listText, /用户喜欢黑色极简风格/);
+      assert.match(await page.locator('.memory-section').innerText(), /共 2 条/);
+      await page.locator('.memory-section').scrollIntoViewIfNeeded();
+      await sleep(250);
+      await shot(page, '25c-memory-list.png');
+
+      await page.locator('#memory-new-content').fill('用户是宁波大学电子信息专业的大学生');
+      await page.locator('.memory-add-box .memory-cat-select').selectOption('用户画像');
+      await page.locator('.memory-add-box .memory-pin-check input').check();
+      await page.locator('[data-testid="add-memory-btn"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.memory-item').length === 3, null, { timeout: 6000 });
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('已添加到全局记忆')),
+        null,
+        { timeout: 5000 },
+      );
+      assert.match(await page.locator('.memory-list').innerText(), /宁波大学电子信息专业/);
+
+      // Toggle pin on an auto-captured memory.
+      const colorItem = page.locator('.memory-item').filter({ hasText: '用户喜欢黑色极简风格' });
+      await colorItem.locator('button[aria-label="置顶"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.memory-item.pinned').length === 3, null, { timeout: 6000 });
+      assert.equal(await colorItem.locator('button[aria-label="取消置顶"]').count(), 1);
+
+      // Search filters the list.
+      const search = page.locator('input[aria-label="搜索记忆"]');
+      await search.fill('宁波大学');
+      await page.waitForFunction(() => document.querySelectorAll('.memory-item').length === 1, null, { timeout: 3000 });
+      assert.match(await page.locator('.memory-list').innerText(), /宁波大学/);
+      await search.fill('');
+      await page.waitForFunction(() => document.querySelectorAll('.memory-item').length === 3, null, { timeout: 3000 });
+
+      // Inline edit.
+      const manualItem = page.locator('.memory-item').filter({ hasText: '宁波大学' });
+      await manualItem.locator('button[aria-label="编辑记忆"]').click();
+      await manualItem.locator('textarea').fill('用户是宁波大学电子信息专业的大二学生');
+      await manualItem.locator('button', { hasText: '保存' }).click();
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.memory-item')).some((el) => (el.textContent || '').includes('大二学生')),
+        null,
+        { timeout: 6000 },
+      );
+      await page.waitForFunction(() => document.querySelectorAll('.memory-item.editing').length === 0, null, { timeout: 3000 });
+
+      // Delete with inline confirmation.
+      const editedItem = page.locator('.memory-item').filter({ hasText: '大二学生' });
+      await editedItem.locator('button[aria-label="删除记忆"]').click();
+      await editedItem.locator('.custom-voice-confirm-btn').click();
+      await page.waitForFunction(() => document.querySelectorAll('.memory-item').length === 2, null, { timeout: 6000 });
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('已删除这条记忆')),
+        null,
+        { timeout: 5000 },
+      );
+      await page.locator('.modal-close-inline').click();
+      await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+
+      // Explicit "记住：..." command is stored directly without the extraction round.
+      await sendText(page, '记住：我周末喜欢去拍照');
+      await waitStreamDone(page);
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('已记入长期记忆：我周末喜欢去拍照')),
+        null,
+        { timeout: 10000 },
+      );
+      const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
+      const cfgResp = await (await fetch(`${info.baseUrl}/api/config`, { headers: { 'X-App-Token': info.token } })).json();
+      assert.match(cfgResp.config.persona_id, /^persona_[0-9a-f]{10}$/);
+      const memories = cfgResp.memories || [];
+      assert.ok(memories.some((m) => m.content === '用户叫林舟' && m.source === 'auto'));
+      assert.ok(memories.some((m) => m.content === '用户喜欢黑色极简风格' && m.pinned === true));
+      assert.ok(memories.some((m) => m.content === '我周末喜欢去拍照' && m.source === 'explicit'));
+      assert.equal(memories.length, 3);
+      const memDir = path.join(run1.dataDir, 'memory');
+      const personaDir = path.join(run1.dataDir, 'personas');
+      const memoryMd = fs.readFileSync(path.join(memDir, 'MEMORY.md'), 'utf8');
+      assert.match(memoryMd, /# 语聊 · 全局记忆/);
+      assert.match(memoryMd, /用户叫林舟/);
+      assert.match(memoryMd, /我周末喜欢去拍照/);
+      const soulMd = fs.readFileSync(path.join(personaDir, 'SOUL.md'), 'utf8');
+      assert.match(soulMd, /# SOUL.md · 语聊当前人设/);
+      assert.match(soulMd, /E2E 机械师/);
+      assert.match(soulMd, /阿澈/);
+
+      // The model actually receives the persona and memory blocks in its system prompt.
+      const stats = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+      const chatReqs = stats.requests.filter((r) => r.stream && !r.has_tools && !r.memory_extract);
+      const personaChat = chatReqs.find((r) => r.last_user.includes('我叫林舟'));
+      assert.ok(personaChat, 'first persona chat request should be recorded');
+      assert.equal(personaChat.persona_prompt, true);
+      assert.match(personaChat.system_text, /## 当前人设：E2E 机械师/);
+      assert.match(personaChat.system_text, /阿澈/);
+      const latestChat = [...chatReqs].reverse().find((r) => r.last_user.includes('记住：我周末喜欢去拍照'));
+      assert.ok(latestChat, 'explicit memory chat request should be recorded');
+      assert.equal(latestChat.persona_prompt, true);
+      assert.equal(latestChat.memory_prompt, true);
+      assert.match(latestChat.system_text, /## 全局记忆/);
+      assert.match(latestChat.system_text, /用户叫林舟/);
+      assert.match(latestChat.system_text, /用户喜欢黑色极简风格/);
+      // The explicit memory is injected on the following turn.
+      await sendText(page, '好的谢谢');
+      await waitStreamDone(page);
+      const stats2 = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+      const followupReq = [...stats2.requests]
+        .reverse()
+        .find((r) => r.stream && !r.has_tools && !r.memory_extract && r.last_user.includes('好的谢谢'));
+      assert.ok(followupReq, 'follow-up chat request should be recorded');
+      assert.equal(followupReq.persona_prompt, true);
+      assert.equal(followupReq.memory_prompt, true);
+      assert.match(followupReq.system_text, /我周末喜欢去拍照/);
+      // Memory extraction round uses the dedicated system prompt with thinking disabled.
+      assert.ok(stats.requests.some((r) => r.memory_extract && r.system_text.includes('【长期记忆整理】') && r.thinking === false));
+
+      // Deleting the active custom persona falls back to the default and clears the SOUL mirror.
+      await page.locator('.foot-btn').click();
+      await page.waitForSelector('.settings-modal', { timeout: 5000 });
+      await page.locator('.settings-tab', { hasText: '人设与记忆' }).click();
+      await page.waitForSelector('.persona-card', { timeout: 5000 });
+      const customCard = page.locator('.persona-card').filter({ hasText: 'E2E 机械师' });
+      await customCard.locator('.persona-action-btn.danger').click();
+      assert.match(await customCard.innerText(), /删除这个人设/);
+      await page.locator('.persona-section').scrollIntoViewIfNeeded();
+      await sleep(200);
+      await shot(page, '25d-persona-delete-confirm.png');
+      await customCard.locator('.custom-voice-confirm-btn').click();
+      await page.waitForFunction(
+        () => !Array.from(document.querySelectorAll('.persona-card .persona-name')).some((el) => el.textContent === 'E2E 机械师'),
+        null,
+        { timeout: 8000 },
+      );
+      await page.waitForFunction(
+        () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('已删除人设')),
+        null,
+        { timeout: 5000 },
+      );
+      await page.locator('.modal-close-inline').click();
+      await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+      await page.waitForFunction(() => !document.querySelector('[data-testid="active-persona-pill"]'), null, { timeout: 4000 });
+      const afterResp = await (await fetch(`${info.baseUrl}/api/config`, { headers: { 'X-App-Token': info.token } })).json();
+      assert.equal(afterResp.config.persona_id, 'builtin_default');
+      assert.equal((afterResp.personas || []).filter((p) => p.name === 'E2E 机械师').length, 0);
+      assert.equal((afterResp.memories || []).length, 3);
+      const soulAfter = fs.readFileSync(path.join(personaDir, 'SOUL.md'), 'utf8');
+      assert.ok(!soulAfter.includes('当前人设：E2E 机械师'));
+    });
+
+    await step('联网搜索：模型按需走 DeepSeek 官方通道、搜索过程与引用来源', async () => {
+      const toggle = page.locator('[data-testid="web-search-toggle"]');
+      await toggle.waitFor({ timeout: 5000 });
+      assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+      assert.equal(await toggle.getAttribute('aria-label'), '联网搜索');
+
+      // 1) A normal message declares the official tool, but the model decides not to search:
+      //    no search panel / sources should appear.
+      await sendText(page, '好的，再说一句普通的问候');
+      await waitStreamDone(page);
+      const lastNormal = page.locator('.msg-assistant').last();
+      await lastNormal.locator('.markdown-body').waitFor({ timeout: 10000 });
+      assert.equal(await lastNormal.locator('[data-testid="web-search-panel"]').count(), 0);
+      assert.equal(await lastNormal.locator('[data-testid="web-sources"]').count(), 0);
+      const statsNormal = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+      const normalReq = [...statsNormal.requests]
+        .reverse()
+        .find((r) => r.stream && !r.memory_extract && r.last_user.includes('再说一句普通的问候'));
+      assert.ok(normalReq, 'normal chat request should be recorded');
+      assert.equal(normalReq.web_search_declared, true);
+      assert.deepEqual(normalReq.server_tools, ['deepseek_web_search']);
+      assert.equal(normalReq.has_tools, false, 'server web tool must not be mixed with function tools');
+
+      // 2) A message that needs fresh info: the model itself decides to search via the official tool.
+      await sendText(page, '帮我联网搜索一下宁波今天的天气');
+      await page.waitForSelector('[data-testid="web-search-panel"]', { timeout: 6000 });
+      try {
+        await page.waitForSelector('.web-search-call.is-pending', { timeout: 4000 });
+      } catch {
+        /* fast mock may already have completed the call */
+      }
+      await sleep(120);
+      await shot(page, '26-web-search-running.png');
+      await page.waitForFunction(
+        () => {
+          const els = document.querySelectorAll('.msg-assistant .markdown-body');
+          const el = els[els.length - 1];
+          return (el?.textContent || '').includes('宁波今天晴');
+        },
+        null,
+        { timeout: 15000 },
+      );
+      await waitStreamDone(page);
+      const lastSearch = page.locator('.msg-assistant').last();
+      const searchPanel = lastSearch.locator('[data-testid="web-search-panel"]');
+      await searchPanel.waitFor({ timeout: 5000 });
+      assert.match(await searchPanel.innerText(), /已联网搜索/);
+      assert.match(await searchPanel.innerText(), /1 次搜索/);
+      if ((await searchPanel.getAttribute('open')) === null) {
+        await searchPanel.locator('summary').click();
+      }
+      const searchPanelText = await searchPanel.innerText();
+      console.log('  web search panel:', JSON.stringify(searchPanelText));
+      assert.match(searchPanelText, /宁波今天天气/);
+      assert.match(searchPanelText, /2 个结果/);
+
+      // Inline citation pills (indices are Unicode code points in the answer).
+      const citeLinks = lastSearch.locator('.markdown-body a.citation-link');
+      assert.equal(await citeLinks.count(), 2);
+      assert.equal((await citeLinks.nth(0).innerText()).trim(), '1');
+      assert.equal(await citeLinks.nth(0).getAttribute('href'), 'https://weather.example/nb');
+      assert.equal((await citeLinks.nth(1).innerText()).trim(), '2');
+      assert.equal(await citeLinks.nth(1).getAttribute('href'), 'https://forecast.example/nb');
+      const answerHtml = await lastSearch.locator('.markdown-body').innerHTML();
+      assert.match(answerHtml, /宁波今天晴<a[^>]*citation-link[^>]*>1<\/a>，气温约 12℃<a[^>]*citation-link[^>]*>2<\/a>到 18℃。/);
+
+      // Reference source cards.
+      const sources = lastSearch.locator('[data-testid="web-sources"]');
+      await sources.waitFor({ timeout: 5000 });
+      const sourceText = await sources.innerText();
+      console.log('  web sources text:', JSON.stringify(sourceText));
+      assert.match(sourceText, /参考来源/);
+      assert.match(sourceText, /宁波天气预报/);
+      assert.match(sourceText, /宁波一周天气与出行建议/);
+      assert.equal(await sources.locator('.web-source-item').count(), 2);
+      const sourceHrefs = await sources
+        .locator('.web-source-link')
+        .evaluateAll((els) => els.map((el) => el.getAttribute('href')));
+      assert.deepEqual(sourceHrefs, ['https://weather.example/nb', 'https://forecast.example/nb']);
+      assert.match(await lastSearch.locator('.msg-meta').innerText(), /联网搜索/);
+      await sleep(220);
+      await shot(page, '26a-web-search-done.png');
+
+      const statsSearch = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+      const searchReq = [...statsSearch.requests]
+        .reverse()
+        .find((r) => r.stream && !r.memory_extract && r.last_user.includes('帮我联网搜索一下宁波今天的天气'));
+      assert.ok(searchReq, 'web search chat request should be recorded');
+      assert.equal(searchReq.web_search_declared, true);
+      assert.deepEqual(searchReq.server_tools, ['deepseek_web_search']);
+      assert.equal(searchReq.has_tools, false);
+      assert.equal(searchReq.thinking, false);
+      assert.ok(
+        statsSearch.requests.some((r) => r.memory_extract && !r.tools_declared && !r.web_search_declared),
+        'background memory extraction must never declare web search tools',
+      );
+
+      // 3) Turning it off via the composer toggle stops declaring the official tool.
+      await toggle.click();
+      await page.waitForFunction(
+        () => document.querySelector('[data-testid="web-search-toggle"]')?.getAttribute('aria-pressed') === 'false',
+        null,
+        { timeout: 5000 },
+      );
+      await sendText(page, '帮我联网搜索一下宁波明天的天气');
+      await waitStreamDone(page);
+      const lastOff = page.locator('.msg-assistant').last();
+      await lastOff.locator('.markdown-body').waitFor({ timeout: 10000 });
+      assert.equal(await lastOff.locator('[data-testid="web-search-panel"]').count(), 0);
+      const statsOff = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+      const offReq = [...statsOff.requests]
+        .reverse()
+        .find((r) => r.stream && !r.memory_extract && r.last_user.includes('宁波明天的天气'));
+      assert.ok(offReq, 'toggle-off chat request should be recorded');
+      assert.equal(offReq.web_search_declared, false);
+      assert.equal(offReq.tools_declared, false);
+
+      // 4) Re-enable via toggle; settings page exposes the same switch.
+      await toggle.click();
+      await page.waitForFunction(
+        () => document.querySelector('[data-testid="web-search-toggle"]')?.getAttribute('aria-pressed') === 'true',
+        null,
+        { timeout: 5000 },
+      );
+      await page.locator('.foot-btn').click();
+      await page.waitForSelector('.settings-modal', { timeout: 5000 });
+      await page.locator('.settings-tab', { hasText: '模型与 API' }).click();
+      const setting = page.locator('[data-testid="web-search-setting"]');
+      await setting.waitFor({ timeout: 5000 });
+      const settingText = await setting.innerText();
+      console.log('  web search setting:', JSON.stringify(settingText));
+      assert.match(settingText, /联网搜索/);
+      assert.match(settingText, /DeepSeek 官方/);
+      assert.equal(await setting.getByRole('switch', { name: '联网搜索' }).getAttribute('aria-checked'), 'true');
+      await setting.scrollIntoViewIfNeeded();
+      await sleep(200);
+      await shot(page, '26b-settings-web-search.png');
+      await page.locator('.modal-close-inline').click();
+      await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
     });
 
     assert.deepEqual(run1.pageErrors, [], `page errors in run 1: ${run1.pageErrors.join(' | ')}`);

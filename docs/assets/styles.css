@@ -598,23 +598,24 @@ main[id] { scroll-margin-top: 80px; }
   display: flex;
   flex-direction: column;
   gap: 12px;
+  width: 100%;
   margin-top: 4px;
 }
 .check-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
+  position: relative;
+  padding-left: 31px;
   font-size: .95rem;
   line-height: 1.65;
   color: var(--text-2);
 }
 .check {
+  position: absolute;
+  left: 0;
+  top: 2px;
   display: grid;
   place-items: center;
-  flex: none;
   width: 20px;
   height: 20px;
-  margin-top: 2px;
   border-radius: 50%;
   background: var(--accent);
   color: var(--accent-contrast);
@@ -677,6 +678,7 @@ main[id] { scroll-margin-top: 80px; }
   flex-direction: column;
   align-items: flex-start;
   gap: 16px;
+  min-width: 0;
 }
 .multi-mouse-copy h3 {
   font-size: clamp(1.8rem, 3.1vw, 2.5rem);

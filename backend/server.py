@@ -53,7 +53,30 @@ from custom_voices import (
     MIN_REF_SECONDS,
 )
 from engine import EngineError, SpeechEngine
-from llm import DeepSeekClient, LLMError, ensure_vision_cfg
+from llm import DeepSeekClient, LLMError, ensure_vision_cfg, web_search_available
+from memory import (
+    DEFAULT_PERSONA_ID,
+    MAX_MEMORIES,
+    MAX_MEMORY_CHARS,
+    MAX_PERSONAS,
+    MAX_PERSONA_BOUNDARIES,
+    MAX_PERSONA_DESC,
+    MAX_PERSONA_GREETING,
+    MAX_PERSONA_NAME,
+    MAX_PERSONA_PROMPT,
+    MAX_PERSONA_STYLE,
+    MAX_PERSONA_TAGLINE,
+    MEMORY_CATEGORIES,
+    MEMORY_EXTRACTION_SYSTEM_PROMPT,
+    MemoryError as MemoryStoreError,
+    MemoryStore,
+    PersonaError,
+    PersonaStore,
+    build_memory_extraction_prompt,
+    compose_system_prompt,
+    extract_explicit_memory,
+    parse_memory_ops,
+)
 from providers import CUSTOM_PROVIDER_ID, normalize_protocol, provider_by_id
 
 logger = logging.getLogger("voicechat.server")
@@ -87,6 +110,17 @@ def _clean_plain_history(messages: list[Any]) -> list[dict[str, str]]:
     if not any(m["role"] == "user" for m in cleaned):
         raise LLMError("没有可发送的用户消息", "bad_request")
     return cleaned
+
+
+def _latest_user_text(messages: list[Any]) -> str:
+    """Plain text of the most recent user turn (screenshots are ignored)."""
+    for item in reversed(messages):
+        if not isinstance(item, dict) or item.get("role") != "user":
+            continue
+        content = item.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+    return ""
 
 
 def _fmt_coord(value: Any) -> str:
@@ -280,11 +314,15 @@ class WSConnection:
         computer=None,
         max_computer_steps: int = MAX_COMPUTER_STEPS,
         custom_store: CustomVoiceStore | None = None,
+        memory_store: MemoryStore | None = None,
+        persona_store: PersonaStore | None = None,
     ):
         self.ws = ws
         self.engine = engine
         self.store = store
         self.custom_store = custom_store
+        self.memory_store = memory_store
+        self.persona_store = persona_store
         self.llm = llm
         self.computer = computer if computer is not None else WindowsComputer()
         self.max_computer_steps = max(1, int(max_computer_steps))
@@ -338,6 +376,8 @@ class WSConnection:
             if not rid or not isinstance(messages, list):
                 await self.send({"type": "error", "message": "无效的对话请求"})
                 return
+            conv_id = str(msg.get("conversation_id") or "")[:80]
+            conv_title = str(msg.get("conversation_title") or "")[:80]
             self._register(
                 f"chat:{rid}",
                 self._run_chat(
@@ -345,6 +385,8 @@ class WSConnection:
                     messages,
                     bool(msg.get("voice_call")),
                     bool(msg.get("computer_use")),
+                    conv_id,
+                    conv_title,
                 ),
             )
             return
@@ -365,20 +407,34 @@ class WSConnection:
         await self.send({"type": "error", "message": f"未知的消息类型：{mtype}"})
 
     async def _run_chat(
-        self, rid: str, messages: list[Any], voice_call: bool = False, computer_use: bool = False
+        self,
+        rid: str,
+        messages: list[Any],
+        voice_call: bool = False,
+        computer_use: bool = False,
+        conv_id: str = "",
+        conv_title: str = "",
     ) -> None:
         parts: list[str] = []
         reasoning_parts: list[str] = []
+        server_tool_calls: list[dict[str, Any]] = []
+        annotations: list[dict[str, Any]] = []
         await self.send({"type": "chat_start", "request_id": rid})
         if computer_use:
-            await self._run_computer_chat(rid, messages, voice_call)
+            await self._run_computer_chat(rid, messages, voice_call, conv_id, conv_title)
             return
         try:
             cfg = self.store.get()
-            if voice_call:
-                base_prompt = str(cfg.get("system_prompt") or "").strip()
-                cfg = {**cfg, "system_prompt": f"{base_prompt}\n\n{VOICE_CALL_ADDENDUM}".strip()}
-            async for event in self.llm.chat_stream(messages, cfg):
+            addenda = [VOICE_CALL_ADDENDUM] if voice_call else []
+            cfg = {
+                **cfg,
+                "system_prompt": compose_system_prompt(cfg, self.memory_store, self.persona_store, addenda),
+            }
+            # Web search uses DeepSeek's official server-side tool; the model
+            # decides whether to search and executes it remotely.  Never mix it
+            # with computer-use function tools (not yet supported by DeepSeek).
+            use_web_search = bool(cfg.get("web_search_enabled", True)) and web_search_available(cfg)
+            async for event in self.llm.chat_stream(messages, cfg, web_search=use_web_search):
                 etype = event.get("type")
                 if etype == "content":
                     text = str(event.get("text") or "")
@@ -392,15 +448,41 @@ class WSConnection:
                         await self.send({"type": "chat_delta", "request_id": rid, "reasoning": text})
                 elif etype == "usage":
                     await self.send({"type": "chat_usage", "request_id": rid, "usage": event.get("usage")})
+                elif etype == "server_tool_event":
+                    stage = str(event.get("event") or "")
+                    if stage in ("call_started", "call_completed"):
+                        payload: dict[str, Any] = {
+                            "type": "web_search",
+                            "request_id": rid,
+                            "stage": stage,
+                            "call": event.get("call") or {},
+                        }
+                        if event.get("step") is not None:
+                            payload["step"] = event.get("step")
+                        await self.send(payload)
+                elif etype == "server_tool_result":
+                    server_tool_calls = event.get("server_tool_calls") or []
+                    annotations = event.get("annotations") or []
                 elif etype == "done":
                     break
-            await self.send(
-                {
-                    "type": "chat_done",
-                    "request_id": rid,
-                    "content": "".join(parts),
-                    "reasoning": "".join(reasoning_parts),
-                }
+            done_payload: dict[str, Any] = {
+                "type": "chat_done",
+                "request_id": rid,
+                "content": "".join(parts),
+                "reasoning": "".join(reasoning_parts),
+            }
+            if server_tool_calls:
+                done_payload["server_tool_calls"] = server_tool_calls
+            if annotations:
+                done_payload["annotations"] = annotations
+            await self.send(done_payload)
+            self._schedule_memory(
+                rid,
+                messages,
+                "".join(parts),
+                conv_id,
+                conv_title,
+                auto_capture=True,
             )
         except asyncio.CancelledError:
             await self.send(
@@ -416,6 +498,115 @@ class WSConnection:
         except Exception as exc:  # pragma: no cover - defensive
             logger.exception("Unexpected chat error")
             await self.send({"type": "chat_error", "request_id": rid, "message": f"对话出现异常：{exc}", "code": "internal_error"})
+
+    # ----------------------------------------------- global memory capture
+    def _schedule_memory(
+        self,
+        rid: str,
+        messages: list[Any],
+        assistant_text: str,
+        conv_id: str,
+        conv_title: str,
+        auto_capture: bool,
+    ) -> None:
+        if self.memory_store is None:
+            return
+        try:
+            cfg = self.store.get()
+            if not cfg.get("memory_enabled", True):
+                return
+            user_text = _latest_user_text(messages)
+            if not user_text:
+                return
+            explicit = extract_explicit_memory(user_text)
+            if not explicit:
+                if not auto_capture or not cfg.get("memory_auto_capture", True):
+                    return
+                if len(user_text.strip()) < 5 or not assistant_text.strip():
+                    return
+            self._register(
+                f"memory:{rid}",
+                self._finalize_memory(rid, user_text, assistant_text, conv_id, conv_title, auto_capture),
+            )
+        except Exception:
+            logger.debug("Could not schedule memory capture", exc_info=True)
+
+    async def _finalize_memory(
+        self,
+        rid: str,
+        user_text: str,
+        assistant_text: str,
+        conv_id: str,
+        conv_title: str,
+        auto_capture: bool,
+    ) -> None:
+        """Persist explicit memories and (optionally) LLM-distilled automatic memories."""
+        if self.memory_store is None:
+            return
+        try:
+            live = self.store.get()
+            if not live.get("memory_enabled", True):
+                return
+            added: list[str] = []
+            updated: list[str] = []
+            removed: list[str] = []
+            explicit = extract_explicit_memory(user_text)
+            if explicit:
+                try:
+                    rec = self.memory_store.add(
+                        explicit,
+                        category="其他",
+                        source="explicit",
+                        conversation_id=conv_id,
+                        conversation_title=conv_title,
+                    )
+                    added.append(rec["content"])
+                except MemoryStoreError:
+                    pass
+            elif auto_capture and live.get("memory_auto_capture", True) and assistant_text.strip():
+                existing = self.memory_store.list()
+                prompt = build_memory_extraction_prompt(user_text, assistant_text, existing)
+                ex_cfg = {
+                    **live,
+                    "system_prompt": MEMORY_EXTRACTION_SYSTEM_PROMPT,
+                    "temperature": 0.2,
+                    "thinking": False,
+                }
+                chunks: list[str] = []
+                try:
+                    async for event in self.llm.chat_stream([{"role": "user", "content": prompt}], ex_cfg):
+                        etype = event.get("type")
+                        if etype == "content":
+                            chunks.append(str(event.get("text") or ""))
+                        elif etype == "done":
+                            break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.debug("Memory extraction skipped: %s", exc)
+                    chunks = []
+                ops = parse_memory_ops("".join(chunks))
+                if ops:
+                    res = self.memory_store.apply_ops(ops, conversation_id=conv_id, conversation_title=conv_title)
+                    added.extend(res["added"])
+                    updated.extend(res["updated"])
+                    removed.extend(res["removed"])
+            if added or updated or removed:
+                await self.send(
+                    {
+                        "type": "memory_updated",
+                        "request_id": rid,
+                        "memories": self.memory_store.list(),
+                        "stats": self.memory_store.stats(),
+                        "added": added,
+                        "updated": updated,
+                        "removed": removed,
+                    }
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # pragma: no cover - memory must never break chatting
+            logger.debug("Memory finalize failed", exc_info=True)
 
     # ------------------------------------------------------- computer mode
     def _shot_event(self, rid: str, shot: dict[str, Any], caption: str) -> dict[str, Any]:
@@ -436,7 +627,14 @@ class WSConnection:
             "caption": caption,
         }
 
-    async def _run_computer_chat(self, rid: str, messages: list[Any], voice_call: bool = False) -> None:
+    async def _run_computer_chat(
+        self,
+        rid: str,
+        messages: list[Any],
+        voice_call: bool = False,
+        conv_id: str = "",
+        conv_title: str = "",
+    ) -> None:
         parts: list[str] = []
         reasoning_parts: list[str] = []
         computer_started = False
@@ -452,12 +650,14 @@ class WSConnection:
 
         try:
             cfg = self.store.get()
-            base_prompt = str(cfg.get("system_prompt") or "").strip()
-            prompt_parts = [base_prompt]
+            addenda: list[str] = []
             if voice_call:
-                prompt_parts.append(VOICE_CALL_ADDENDUM)
-            prompt_parts.append(COMPUTER_USE_ADDENDUM)
-            cfg = {**cfg, "system_prompt": "\n\n".join(p for p in prompt_parts if p)}
+                addenda.append(VOICE_CALL_ADDENDUM)
+            addenda.append(COMPUTER_USE_ADDENDUM)
+            cfg = {
+                **cfg,
+                "system_prompt": compose_system_prompt(cfg, self.memory_store, self.persona_store, addenda),
+            }
             cfg, switched = ensure_vision_cfg(cfg)
             if switched:
                 await self.send(
@@ -681,6 +881,9 @@ class WSConnection:
                     "reasoning": reasoning,
                 }
             )
+            # Computer transcripts are noisy and screen-sensitive: only explicit
+            # "记住：…" commands are persisted, never automatic extraction.
+            self._schedule_memory(rid, messages, content, conv_id, conv_title, auto_capture=False)
         except asyncio.CancelledError:
             stop_mouse_events()
             try:
@@ -836,6 +1039,8 @@ def create_app(
     computer=None,
     max_computer_steps: int = MAX_COMPUTER_STEPS,
     custom_store: CustomVoiceStore | None = None,
+    memory_store: MemoryStore | None = None,
+    persona_store: PersonaStore | None = None,
 ) -> FastAPI:
     llm = llm or DeepSeekClient()
     computer_backend = computer if computer is not None else WindowsComputer()
@@ -843,10 +1048,52 @@ def create_app(
         custom_store = CustomVoiceStore(store.data_dir)
     store.set_custom_voice_ids(custom_store.ids())
     custom_store.set_on_change(store.set_custom_voice_ids)
+    if memory_store is None:
+        memory_store = MemoryStore(store.data_dir)
+    if persona_store is None:
+        persona_store = PersonaStore(store.data_dir)
+    store.set_persona_ids(persona_store.ids())
+
+    def _sync_soul() -> None:
+        try:
+            cfg = store.get()
+            persona = persona_store.get(str(cfg.get("persona_id") or DEFAULT_PERSONA_ID))
+            persona_store.export_soul(persona, str(cfg.get("system_prompt") or ""))
+        except Exception:
+            logger.debug("Could not export SOUL.md", exc_info=True)
+
+    def _on_persona_change(ids) -> None:
+        store.set_persona_ids(ids)
+        _sync_soul()
+
+    persona_store.set_on_change(_on_persona_change)
+    _sync_soul()
+
+    def _persona_limits() -> dict[str, Any]:
+        return {
+            "max_custom": MAX_PERSONAS,
+            "max_name_chars": MAX_PERSONA_NAME,
+            "max_tagline_chars": MAX_PERSONA_TAGLINE,
+            "max_desc_chars": MAX_PERSONA_DESC,
+            "max_prompt_chars": MAX_PERSONA_PROMPT,
+            "max_style_chars": MAX_PERSONA_STYLE,
+            "max_boundaries_chars": MAX_PERSONA_BOUNDARIES,
+            "max_greeting_chars": MAX_PERSONA_GREETING,
+        }
+
+    def _memory_limits() -> dict[str, Any]:
+        return {"max_items": MAX_MEMORIES, "max_chars": MAX_MEMORY_CHARS}
 
     def _config_response() -> dict[str, Any]:
         resp = store.response()
         resp["custom_voices"] = custom_store.list()
+        resp["personas"] = persona_store.list()
+        resp["persona_limits"] = _persona_limits()
+        resp["persona_stats"] = persona_store.stats()
+        resp["memories"] = memory_store.list()
+        resp["memory_stats"] = memory_store.stats()
+        resp["memory_categories"] = list(MEMORY_CATEGORIES)
+        resp["memory_limits"] = _memory_limits()
         return resp
 
     @asynccontextmanager
@@ -902,6 +1149,7 @@ def create_app(
             store.update(patch)
         except ConfigError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        _sync_soul()
         return _config_response()
 
     @app.delete("/api/config/api-key")
@@ -969,6 +1217,123 @@ def create_app(
             "ok": True,
             "deleted": removed["id"],
             "voices": custom_store.list(),
+            "config": store.public(),
+        }
+
+    # ----------------------------------------------------- global memory
+    @app.get("/api/memory")
+    async def list_memory():
+        return {
+            "memories": memory_store.list(),
+            "stats": memory_store.stats(),
+            "categories": list(MEMORY_CATEGORIES),
+            "limits": _memory_limits(),
+        }
+
+    @app.post("/api/memory")
+    async def create_memory(payload: dict[str, Any] = Body(...)):
+        try:
+            record = memory_store.add(
+                payload.get("content"),
+                category=payload.get("category"),
+                pinned=bool(payload.get("pinned", False)),
+                source="manual",
+            )
+        except MemoryStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "memory": record,
+            "memories": memory_store.list(),
+            "stats": memory_store.stats(),
+        }
+
+    @app.delete("/api/memory")
+    async def clear_memory():
+        count = memory_store.clear()
+        return {
+            "ok": True,
+            "deleted": count,
+            "memories": memory_store.list(),
+            "stats": memory_store.stats(),
+        }
+
+    @app.put("/api/memory/{memory_id}")
+    async def update_memory(memory_id: str, patch: dict[str, Any] = Body(...)):
+        try:
+            record = memory_store.update(memory_id, patch)
+        except MemoryStoreError as exc:
+            status = 404 if "找不到" in str(exc) else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "memory": record,
+            "memories": memory_store.list(),
+            "stats": memory_store.stats(),
+        }
+
+    @app.delete("/api/memory/{memory_id}")
+    async def delete_memory(memory_id: str):
+        try:
+            removed = memory_store.remove(memory_id)
+        except MemoryStoreError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "deleted": removed["id"],
+            "memories": memory_store.list(),
+            "stats": memory_store.stats(),
+        }
+
+    # -------------------------------------------------------- personas
+    @app.get("/api/personas")
+    async def list_personas():
+        return {
+            "personas": persona_store.list(),
+            "active_id": store.get().get("persona_id", DEFAULT_PERSONA_ID),
+            "limits": _persona_limits(),
+            "stats": persona_store.stats(),
+        }
+
+    @app.post("/api/personas")
+    async def create_persona(payload: dict[str, Any] = Body(...)):
+        try:
+            created = persona_store.add(payload)
+        except PersonaError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "persona": created,
+            "personas": persona_store.list(),
+            "active_id": store.get().get("persona_id", DEFAULT_PERSONA_ID),
+        }
+
+    @app.put("/api/personas/{persona_id}")
+    async def update_persona(persona_id: str, payload: dict[str, Any] = Body(...)):
+        try:
+            updated = persona_store.update(persona_id, payload)
+        except PersonaError as exc:
+            status = 404 if "找不到" in str(exc) else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "persona": updated,
+            "personas": persona_store.list(),
+            "active_id": store.get().get("persona_id", DEFAULT_PERSONA_ID),
+        }
+
+    @app.delete("/api/personas/{persona_id}")
+    async def delete_persona(persona_id: str):
+        try:
+            removed = persona_store.remove(persona_id)
+        except PersonaError as exc:
+            status = 404 if "找不到" in str(exc) else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "deleted": removed["id"],
+            "personas": persona_store.list(),
+            "active_id": store.get().get("persona_id", DEFAULT_PERSONA_ID),
             "config": store.public(),
         }
 
@@ -1203,6 +1568,8 @@ def create_app(
             computer=computer_backend,
             max_computer_steps=max_computer_steps,
             custom_store=custom_store,
+            memory_store=memory_store,
+            persona_store=persona_store,
         )
         try:
             while True:
@@ -1323,7 +1690,13 @@ def main(argv: list[str] | None = None) -> int:
     breeze_dir = Path(args.breeze_dir)
     try:
         custom_store = CustomVoiceStore(data_dir)
-        store = ConfigStore(data_dir, custom_voice_ids=custom_store.ids())
+        memory_store = MemoryStore(data_dir)
+        persona_store = PersonaStore(data_dir)
+        store = ConfigStore(
+            data_dir,
+            custom_voice_ids=custom_store.ids(),
+            persona_ids=persona_store.ids(),
+        )
         engine = SpeechEngine(
             models_dir,
             breeze_dir=breeze_dir,
@@ -1353,6 +1726,8 @@ def main(argv: list[str] | None = None) -> int:
         token=args.token,
         start_engine=False,
         custom_store=custom_store,
+        memory_store=memory_store,
+        persona_store=persona_store,
     )
     engine.start_loading()
     try:

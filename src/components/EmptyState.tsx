@@ -1,5 +1,6 @@
-import { AlertCircle, ArrowUpRight, KeyRound, Languages, Lightbulb, PenLine, PhoneCall, Volume2 } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, Brain, KeyRound, Languages, Lightbulb, PenLine, PhoneCall, UserRound, Volume2 } from 'lucide-react';
 import { Logo } from './Logo';
+import type { Persona } from '../types';
 
 interface EmptyStateProps {
   apiReady: boolean;
@@ -7,7 +8,10 @@ interface EmptyStateProps {
   providerName?: string;
   engineReady: boolean;
   engineNotice?: string | null;
+  persona?: Persona | null;
+  memoryCount?: number;
   onOpenApiSettings: () => void;
+  onOpenPersonaSettings?: () => void;
   onPickSuggestion: (text: string) => void;
   onStartCall: () => void;
 }
@@ -52,17 +56,39 @@ export function EmptyState({
   providerName = 'AI',
   engineReady,
   engineNotice,
+  persona,
+  memoryCount = 0,
   onOpenApiSettings,
+  onOpenPersonaSettings,
   onPickSuggestion,
   onStartCall,
 }: EmptyStateProps) {
+  const customPersona = persona && persona.id !== 'builtin_default' ? persona : null;
+  const heroTitle = customPersona ? customPersona.greeting || `你好，我是${customPersona.name}` : '有什么可以帮你？';
+  const heroDesc = customPersona
+    ? `${customPersona.name}${customPersona.tagline ? ' · ' + customPersona.tagline : ''}${
+        customPersona.description ? `。${customPersona.description}` : '。'
+      } 和 ${providerName} 对话；语音识别与朗读全部在本机离线完成。`
+    : `和 ${providerName} 对话；开启电脑模式后，它还能看屏幕并操作电脑。语音识别与朗读全部在本机离线完成。`;
   return (
     <div className="empty-state">
       <div className="empty-container">
         <div className="empty-hero">
           <Logo size={44} />
-          <h1>有什么可以帮你？</h1>
-          <p>和 {providerName} 对话；开启电脑模式后，它还能看屏幕并操作电脑。语音识别与朗读全部在本机离线完成。</p>
+          {customPersona ? (
+            <button
+              type="button"
+              className="empty-persona-chip"
+              data-testid="empty-persona-chip"
+              title="当前人设，点击切换"
+              onClick={() => onOpenPersonaSettings?.()}
+            >
+              <UserRound size={13} strokeWidth={1.8} />
+              <span>当前人设 · {customPersona.name}</span>
+            </button>
+          ) : null}
+          <h1>{heroTitle}</h1>
+          <p>{heroDesc}</p>
         </div>
 
         {requiresApiKey && !apiReady && (
@@ -119,6 +145,7 @@ export function EmptyState({
           <span><Logo size={13} /> SenseVoice 本地识别</span>
           <span><Volume2 size={13} strokeWidth={1.8} /> Breeze TTS 2 本地语音</span>
           <span><Lightbulb size={13} strokeWidth={1.8} /> 看屏幕与电脑操作</span>
+          <span><Brain size={13} strokeWidth={1.8} /> 全局记忆{memoryCount > 0 ? ` · ${memoryCount} 条` : ''}</span>
         </div>
       </div>
     </div>

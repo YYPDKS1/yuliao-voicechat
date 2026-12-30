@@ -3,6 +3,8 @@ import {
   AlertCircle,
   Captions,
   CaptionsOff,
+  Globe,
+  Loader2,
   Monitor,
   Pause,
   PhoneOff,
@@ -25,6 +27,7 @@ interface VoiceCallOverlayProps {
   userText: string;
   assistantText: string;
   notice: string;
+  searching?: string;
   error: string;
   bargeIn?: boolean;
   computerStep?: string;
@@ -166,6 +169,7 @@ export function VoiceCallOverlay({
   userText,
   assistantText,
   notice,
+  searching = '',
   error,
   bargeIn = true,
   computerStep,
@@ -200,7 +204,9 @@ export function VoiceCallOverlay({
           : '试着说点什么…';
   const assistantPlaceholder =
     phase === 'thinking'
-      ? '正在组织语言…'
+      ? searching
+        ? '正在联网搜索…'
+        : '正在组织语言…'
       : phase === 'working'
         ? '正在操作电脑…'
         : phase === 'speaking' && speechPhase === 'synthesizing'
@@ -274,7 +280,13 @@ export function VoiceCallOverlay({
         <div className="voice-call-hint">{copy.hint}</div>
 
         <div className="voice-call-notice-slot" aria-live="polite">
-          {notice && phase !== 'error' ? (
+          {searching && phase !== 'error' ? (
+            <span className="voice-call-notice voice-call-searching" data-testid="call-searching">
+              <Globe size={14} strokeWidth={1.8} />
+              <Loader2 size={13} className="spin" />
+              {searching}
+            </span>
+          ) : notice && phase !== 'error' ? (
             <span className="voice-call-notice">
               <AlertCircle size={14} strokeWidth={1.8} />
               {notice}

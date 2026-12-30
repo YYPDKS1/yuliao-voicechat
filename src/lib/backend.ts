@@ -6,7 +6,10 @@ import type {
   CustomVoiceCreateResponse,
   CustomVoiceDeleteResponse,
   HealthResponse,
+  MemoryMutationResponse,
   ModelListResponse,
+  PersonaMutationResponse,
+  PersonaPayload,
   WSMessage,
 } from '../types';
 
@@ -177,6 +180,54 @@ export class BackendClient {
     });
   }
 
+  // ------------------------------------------------ long-term memory & personas
+  async createMemory(payload: { content: string; category?: string; pinned?: boolean }): Promise<MemoryMutationResponse> {
+    return this.request<MemoryMutationResponse>('/api/memory', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateMemory(
+    memoryId: string,
+    patch: { content?: string; category?: string; pinned?: boolean },
+  ): Promise<MemoryMutationResponse> {
+    return this.request<MemoryMutationResponse>(`/api/memory/${encodeURIComponent(memoryId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    });
+  }
+
+  async deleteMemory(memoryId: string): Promise<MemoryMutationResponse> {
+    return this.request<MemoryMutationResponse>(`/api/memory/${encodeURIComponent(memoryId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async clearMemories(): Promise<MemoryMutationResponse> {
+    return this.request<MemoryMutationResponse>('/api/memory', { method: 'DELETE' });
+  }
+
+  async createPersona(payload: PersonaPayload): Promise<PersonaMutationResponse> {
+    return this.request<PersonaMutationResponse>('/api/personas', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updatePersona(personaId: string, payload: PersonaPayload): Promise<PersonaMutationResponse> {
+    return this.request<PersonaMutationResponse>(`/api/personas/${encodeURIComponent(personaId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deletePersona(personaId: string): Promise<PersonaMutationResponse> {
+    return this.request<PersonaMutationResponse>(`/api/personas/${encodeURIComponent(personaId)}`, {
+      method: 'DELETE',
+    });
+  }
+
   async transcribe(wavBase64: string): Promise<{ text: string; elapsed_ms: number }> {
     return this.request<{ text: string; elapsed_ms: number }>('/api/asr', {
       method: 'POST',
@@ -285,10 +336,13 @@ export class BackendClient {
     messages: Array<{ role: string; content: string }>,
     voiceCall = false,
     computerUse = false,
+    meta?: { conversationId?: string; conversationTitle?: string },
   ): boolean {
     const payload: Record<string, unknown> = { type: 'chat', request_id: requestId, messages };
     if (voiceCall) payload.voice_call = true;
     if (computerUse) payload.computer_use = true;
+    if (meta?.conversationId) payload.conversation_id = meta.conversationId;
+    if (meta?.conversationTitle) payload.conversation_title = meta.conversationTitle;
     return this.send(payload);
   }
 

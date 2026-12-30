@@ -125,7 +125,7 @@ def main() -> int:
             return 1
         print("health ready:", json.dumps(health["engine"], ensure_ascii=False))
         print("backend version:", health.get("version"))
-        assert health.get("version") == "2.3.0", health
+        assert health.get("version") == "2.5.0", health
 
         r = httpx.put(
             f"{base}/api/config",
@@ -147,6 +147,43 @@ def main() -> int:
         print("config saved; model =", cfg_payload["config"]["model"])
         providers = cfg_payload.get("api_providers") or []
         assert len(providers) >= 20 and any(p.get("id") == "custom" for p in providers), len(providers)
+        assert len(cfg_payload.get("personas") or []) >= 5 and cfg_payload.get("persona_limits"), cfg_payload.get("persona_stats")
+        assert cfg_payload.get("memories") == [] and cfg_payload.get("memory_limits"), cfg_payload.get("memory_stats")
+        assert cfg_payload["config"].get("web_search_enabled") is True
+
+        # Global memory + custom persona lifecycle in the frozen backend.
+        r = httpx.post(
+            f"{base}/api/memory",
+            headers=headers,
+            json={"content": "用户喜欢黑色极简风格", "category": "偏好", "pinned": True},
+            timeout=10,
+        )
+        r.raise_for_status()
+        assert r.json()["stats"]["total"] == 1 and r.json()["memory"]["pinned"] is True
+        r = httpx.post(
+            f"{base}/api/personas",
+            headers=headers,
+            json={"name": "冻结人设", "tagline": "冻结测试专用", "system_prompt": "你是冻结测试人设，说话简短直接。"},
+            timeout=10,
+        )
+        r.raise_for_status()
+        frozen_persona = r.json()["persona"]
+        frozen_persona_id = frozen_persona["id"]
+        assert re.match(r"^persona_[0-9a-f]{10}$", frozen_persona_id) and frozen_persona["builtin"] is False
+        r = httpx.put(
+            f"{base}/api/config",
+            headers=headers,
+            json={"persona_id": frozen_persona_id, "memory_enabled": True, "memory_auto_capture": True},
+            timeout=10,
+        )
+        r.raise_for_status()
+        assert r.json()["config"]["persona_id"] == frozen_persona_id
+        soul_path = data_dir / "personas" / "SOUL.md"
+        memory_md_path = data_dir / "memory" / "MEMORY.md"
+        assert soul_path.is_file() and memory_md_path.is_file(), (soul_path, memory_md_path)
+        assert "冻结人设" in soul_path.read_text(encoding="utf-8") and "冻结测试人设" in soul_path.read_text(encoding="utf-8")
+        assert "用户喜欢黑色极简风格" in memory_md_path.read_text(encoding="utf-8")
+        print("memory + persona persisted: SOUL.md / MEMORY.md written")
 
         r = httpx.post(
             f"{base}/api/models",
@@ -297,6 +334,71 @@ def main() -> int:
             final = events[-1]
             print("WS chat events:", kinds, "final content:", final.get("content"))
             assert final.get("type") == "chat_done" and ("语音链路" in final.get("content", "") or "简短回复" in final.get("content", "")), final
+            mock_stats = httpx.get(f"http://127.0.0.1:{MOCK_PORT}/stats", timeout=10).json()
+            injected = [
+                r
+                for r in mock_stats["requests"]
+                if r.get("stream") and not r.get("has_tools") and not r.get("memory_extract") and r.get("last_user") == "你好"
+            ]
+            assert injected, "frozen WS chat request missing from mock stats"
+            latest_injected = injected[-1]
+            assert latest_injected.get("persona_prompt") is True, latest_injected.get("system_text", "")[-1200:]
+            assert latest_injected.get("memory_prompt") is True, latest_injected.get("system_text", "")[-1200:]
+            assert "## 当前人设：冻结人设" in latest_injected["system_text"] and "你是冻结测试人设" in latest_injected["system_text"]
+            assert "## 全局记忆" in latest_injected["system_text"] and "用户喜欢黑色极简风格" in latest_injected["system_text"]
+            assert latest_injected.get("web_search_declared") is True, latest_injected
+            assert latest_injected.get("server_tools") == ["deepseek_web_search"], latest_injected.get("server_tools")
+            print("frozen WS chat injected persona + global memory into system prompt")
+
+            # DeepSeek official server-side web search through the frozen backend.
+            ws.send(json.dumps({"type": "chat", "request_id": "frozen-search-1", "messages": [{"role": "user", "content": "帮我联网搜索一下宁波今天的天气"}]}))
+            events = []
+            while True:
+                ev = json.loads(ws.recv(timeout=30))
+                events.append(ev)
+                if ev.get("type") in ("chat_done", "chat_error", "error"):
+                    break
+            kinds = [e.get("type") for e in events]
+            search_events = [e for e in events if e.get("type") == "web_search"]
+            final = events[-1]
+            print("WS web search events:", kinds, "stages:", [e.get("stage") for e in search_events])
+            assert final.get("type") == "chat_done", final
+            assert any(e.get("stage") == "call_started" for e in search_events), search_events
+            assert any(e.get("stage") == "call_completed" for e in search_events), search_events
+            completed = next(e for e in search_events if e.get("stage") == "call_completed")
+            assert completed["call"]["status"] == "completed" and len(completed["call"]["sources"]) == 2, completed
+            assert final.get("content") == "宁波今天晴，气温约 12℃到 18℃。", final.get("content")
+            assert final.get("server_tool_calls", [{}])[0]["calls"][0]["id"] == "srvtoolu_mock_search_1", final.get("server_tool_calls")
+            assert [a["url"] for a in final.get("annotations", [])] == ["https://weather.example/nb", "https://forecast.example/nb"], final.get("annotations")
+            mock_stats = httpx.get(f"http://127.0.0.1:{MOCK_PORT}/stats", timeout=10).json()
+            search_req = next(
+                r for r in reversed(mock_stats["requests"]) if r.get("stream") and r.get("last_user") == "帮我联网搜索一下宁波今天的天气"
+            )
+            assert search_req.get("web_search_declared") is True and search_req.get("has_tools") is False, search_req
+            print("frozen WS web search OK: server_tool_event + server_tool_calls + annotations")
+
+            # Toggle off: config accepts the flag and chat no longer declares the server tool.
+            r = httpx.put(f"{base}/api/config", headers=headers, json={"web_search_enabled": False}, timeout=10)
+            r.raise_for_status()
+            assert r.json()["config"]["web_search_enabled"] is False
+            ws.send(json.dumps({"type": "chat", "request_id": "frozen-search-off", "messages": [{"role": "user", "content": "帮我联网搜索一下宁波明天的天气"}]}))
+            off_events = []
+            while True:
+                ev = json.loads(ws.recv(timeout=30))
+                off_events.append(ev)
+                if ev.get("type") in ("chat_done", "chat_error", "error"):
+                    break
+            assert off_events[-1].get("type") == "chat_done", off_events[-1]
+            assert not any(e.get("type") == "web_search" for e in off_events), [e.get("type") for e in off_events]
+            mock_stats = httpx.get(f"http://127.0.0.1:{MOCK_PORT}/stats", timeout=10).json()
+            off_req = next(
+                r for r in reversed(mock_stats["requests"]) if r.get("stream") and r.get("last_user") == "帮我联网搜索一下宁波明天的天气"
+            )
+            assert off_req.get("web_search_declared") is False and off_req.get("tools_declared") is False, off_req
+            print("frozen WS web search toggle-off OK: no server tool declared")
+            r = httpx.put(f"{base}/api/config", headers=headers, json={"web_search_enabled": True}, timeout=10)
+            r.raise_for_status()
+            assert r.json()["config"]["web_search_enabled"] is True
 
             ws.send(json.dumps({"type": "synthesize", "request_id": "frozen-tts-1", "text": "第一句。第二句。"}))
             kinds = []
@@ -413,6 +515,20 @@ def main() -> int:
             )
             assert len(mm_req.get("tool_names") or []) == 12, mm_req.get("tool_names")
             assert "mouse_channels" in mm_req["tool_names"] and "multi_mouse" in mm_req["tool_names"]
+
+        # Deleting the active persona falls back to default; memories clear cleanly.
+        r = httpx.delete(f"{base}/api/personas/{frozen_persona_id}", headers=headers, timeout=10)
+        r.raise_for_status()
+        deleted_persona = r.json()
+        assert deleted_persona["active_id"] == "builtin_default" and deleted_persona["config"]["persona_id"] == "builtin_default"
+        assert len(deleted_persona["personas"]) == 5
+        soul_after = soul_path.read_text(encoding="utf-8")
+        assert "当前人设：冻结人设" not in soul_after
+        r = httpx.delete(f"{base}/api/memory", headers=headers, timeout=10)
+        r.raise_for_status()
+        assert r.json()["deleted"] == 1 and r.json()["memories"] == []
+        assert "用户喜欢黑色极简风格" not in memory_md_path.read_text(encoding="utf-8")
+        print("persona deleted -> fallback builtin_default; memory cleared; mirrors updated")
 
         print("FROZEN BACKEND TEST PASSED")
         return 0

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { ArrowUp, Mic, Monitor, PhoneCall, Square, Volume2, VolumeX } from 'lucide-react';
+import { ArrowUp, Globe, Mic, Monitor, PhoneCall, Square, Volume2, VolumeX } from 'lucide-react';
 import { RecorderPanel, type RecordPanelPhase } from './RecorderPanel';
 
 interface ComposerProps {
@@ -11,6 +11,10 @@ interface ComposerProps {
   busy: boolean;
   autoSpeak: boolean;
   onToggleAutoSpeak: () => void;
+  webSearchEnabled: boolean;
+  webSearchAvailable: boolean;
+  webSearchBlockedByComputer?: boolean;
+  onToggleWebSearch: () => void;
   computerMode: boolean;
   onToggleComputerMode: () => void;
   onStartCall: () => void;
@@ -35,6 +39,10 @@ export function Composer({
   busy,
   autoSpeak,
   onToggleAutoSpeak,
+  webSearchEnabled,
+  webSearchAvailable,
+  webSearchBlockedByComputer = false,
+  onToggleWebSearch,
   computerMode,
   onToggleComputerMode,
   onStartCall,
@@ -63,6 +71,14 @@ export function Composer({
 
   const canSend = value.trim().length > 0 && !streaming && !busy;
   const isRecording = recordPhase !== 'idle';
+  const webSearchActive = webSearchAvailable && webSearchEnabled && !webSearchBlockedByComputer;
+  const webSearchTitle = !webSearchAvailable
+    ? '联网搜索走 DeepSeek 官方通道，仅支持 DeepSeek 官方服务的 deepseek-flash 模型（点击查看说明）'
+    : webSearchBlockedByComputer
+      ? '电脑模式运行时不启用联网搜索（官方联网工具不能与电脑操作同时调用），点击查看说明'
+      : webSearchActive
+        ? '联网搜索已开启：由模型自动判断是否需要搜索（DeepSeek 官方通道），点击关闭'
+        : '联网搜索已关闭，点击开启（由模型自动判断是否需要搜索，DeepSeek 官方通道）';
 
   return (
     <div className="composer">
@@ -154,6 +170,18 @@ export function Composer({
                   {autoSpeak ? <Volume2 size={16} strokeWidth={1.8} /> : <VolumeX size={16} strokeWidth={1.8} />}
                   <span>自动朗读</span>
                 </button>
+                <button
+                  type="button"
+                  className={`tool-btn web-search-btn ${webSearchActive ? 'tool-toggle-on web-search-on' : ''} ${!webSearchAvailable || webSearchBlockedByComputer ? 'tool-unavailable' : ''}`}
+                  title={webSearchTitle}
+                  aria-label="联网搜索"
+                  aria-pressed={webSearchActive}
+                  data-testid="web-search-toggle"
+                  onClick={onToggleWebSearch}
+                >
+                  <Globe size={16} strokeWidth={1.8} />
+                  <span>联网搜索</span>
+                </button>
               </div>
               <div className="composer-tools-right">
                 {streaming ? (
@@ -182,6 +210,8 @@ export function Composer({
         <span className="hint-sep">·</span>
         {computerMode ? (
           <span className="composer-hint-computer">屏幕截图会发送给 {aiName} · Ctrl+Alt+Esc 紧急停止</span>
+        ) : webSearchActive ? (
+          <span>联网搜索已开启 · 模型按需搜索（DeepSeek 官方通道） · 语音本地离线</span>
         ) : (
           <span>语音识别与朗读均在本机离线完成</span>
         )}

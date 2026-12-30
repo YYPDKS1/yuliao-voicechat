@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, FileText, Loader2, PanelLeftOpen, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Brain, FileText, Loader2, PanelLeftOpen, RefreshCw, UserRound } from 'lucide-react';
 import { ApiError, backend } from './lib/backend';
 import { unlockAudio } from './lib/audio';
 import {
@@ -12,6 +12,7 @@ import {
   saveTheme,
 } from './lib/storage';
 import { titleFromText, uid } from './lib/format';
+import { flattenServerSteps, mergeLiveSearchCall, normalizeAnnotations, webSearchSupported } from './lib/search';
 import { useRecorder } from './hooks/useRecorder';
 import { useCallAudio } from './hooks/useCallAudio';
 import { useSpeech } from './hooks/useSpeech';
@@ -24,6 +25,8 @@ import type {
   ConfigResponse,
   Conversation,
   HealthResponse,
+  MemoryItem,
+  MemoryStats,
   MouseChannelState,
   ModelPreset,
   SettingsTabType,
@@ -162,6 +165,7 @@ export default function App() {
   const [callUserText, setCallUserText] = useState('');
   const [callAssistantText, setCallAssistantText] = useState('');
   const [callNotice, setCallNotice] = useState('');
+  const [callSearching, setCallSearching] = useState('');
   const [callError, setCallError] = useState('');
 
   // ------------------------------------------------------------ dialogs
@@ -370,6 +374,7 @@ export default function App() {
       setCallPhase('error');
       setCallError(message);
       setCallNotice('');
+      setCallSearching('');
       setTranscribing(false);
     },
     [clearCallTimers],
@@ -670,6 +675,7 @@ export default function App() {
     setCallUserText('');
     setCallAssistantText('');
     setCallNotice('');
+    setCallSearching('');
     setCallError('');
     callPhaseRef.current = 'connecting';
     setCallPhase('connecting');
@@ -692,6 +698,7 @@ export default function App() {
     setTranscribing(false);
     setCallError('');
     setCallUserText('');
+    setCallSearching('');
     callPhaseRef.current = 'listening';
     setCallPhase('listening');
     showCallNotice('已打断，请继续说…');
@@ -714,6 +721,7 @@ export default function App() {
     callSpeechStartedRef.current = false;
     callTargetMsgRef.current = null;
     setCallNotice('');
+    setCallSearching('');
     setCallError('');
     callAudio.disarm();
     void startCallListening();
@@ -749,6 +757,7 @@ export default function App() {
     setCallUserText('');
     setCallAssistantText('');
     setCallNotice('');
+    setCallSearching('');
     setCallError('');
     window.setTimeout(() => inputRef.current?.focus(), 60);
   }
@@ -791,6 +800,7 @@ export default function App() {
     assistantMsg: ChatMessage,
     voiceCall = false,
     computerUse = false,
+    convTitle = '',
   ) {
     const requestId = `chat-${Date.now().toString(36)}-${++chatSeqRef.current}`;
     computerBusyRef.current = false;
@@ -802,7 +812,10 @@ export default function App() {
       accumulatedContent: '',
       accumulatedReasoning: '',
     });
-    const ok = backend.sendChat(requestId, history, voiceCall, computerUse);
+    const ok = backend.sendChat(requestId, history, voiceCall, computerUse, {
+      conversationId: convId,
+      conversationTitle: convTitle,
+    });
     if (!ok) {
       updateMessage(convId, assistantMsg.id, (m) => ({
         ...m,
@@ -866,6 +879,7 @@ export default function App() {
     const isNew = !existing;
     if (isNew) convId = uid('c_');
     const convIdFinal = convId as string;
+    const convTitle = existing ? (existing.messages.length === 0 ? titleFromText(text) : existing.title) : titleFromText(text);
 
     const priorMessages = existing ? existing.messages : [];
     const history = [...priorMessages, userMsg]
@@ -879,6 +893,7 @@ export default function App() {
       clearCallTimers();
       setCallAssistantText('');
       setCallNotice('');
+      setCallSearching('');
       setCallError('');
       callPhaseRef.current = 'thinking';
       setCallPhase('thinking');
@@ -911,7 +926,7 @@ export default function App() {
     if (isNew) commitActiveId(convIdFinal);
     setInput('');
     setPinSignal((n) => n + 1);
-    startGeneration(convIdFinal, history, assistantMsg, fromCall, computerUse);
+    startGeneration(convIdFinal, history, assistantMsg, fromCall, computerUse, convTitle);
     return true;
   }
   sendRef.current = sendMessage;
@@ -967,7 +982,7 @@ export default function App() {
       prev.map((c) => (c.id === convId ? { ...c, updatedAt: now, messages: [...before, assistantMsg] } : c)),
     );
     setPinSignal((n) => n + 1);
-    startGeneration(convId, history, assistantMsg, false, computerUse);
+    startGeneration(convId, history, assistantMsg, false, computerUse, conv.title);
   }
 
   function stopGenerating() {
@@ -975,8 +990,12 @@ export default function App() {
     if (!s) return;
     backend.cancelChat(s.requestId);
     computerBusyRef.current = false;
+    setCallSearching('');
     setComputerPreview((prev) => (prev && prev.requestId === s.requestId ? { ...prev, running: false } : prev));
-    const hasContent = !!(s.accumulatedContent || s.accumulatedReasoning);
+    const currentMsg = conversationsRef.current
+      .find((c) => c.id === s.convId)
+      ?.messages.find((m) => m.id === s.msgId);
+    const hasContent = !!(s.accumulatedContent || s.accumulatedReasoning || currentMsg?.webSearchCalls?.length);
     if (hasContent) {
       updateMessage(s.convId, s.msgId, (m) => ({ ...m, stopped: true, error: undefined }));
     } else {
@@ -992,8 +1011,12 @@ export default function App() {
     if (!s) return;
     backend.cancelChat(s.requestId);
     computerBusyRef.current = false;
+    setCallSearching('');
     setComputerPreview((prev) => (prev && prev.requestId === s.requestId ? { ...prev, running: false } : prev));
-    if (s.accumulatedContent || s.accumulatedReasoning) {
+    const currentMsg = conversationsRef.current
+      .find((c) => c.id === s.convId)
+      ?.messages.find((m) => m.id === s.msgId);
+    if (s.accumulatedContent || s.accumulatedReasoning || currentMsg?.webSearchCalls?.length) {
       updateMessage(s.convId, s.msgId, (m) => ({ ...m, stopped: true, error: undefined }));
     } else {
       removeMessage(s.convId, s.msgId);
@@ -1003,6 +1026,32 @@ export default function App() {
 
   function handleServerMessage(msg: WSMessage) {
     speech.handleEvent(msg);
+    if (msg.type === 'memory_updated') {
+      const memories = Array.isArray(msg.memories) ? (msg.memories as MemoryItem[]) : null;
+      const stats = msg.stats && typeof msg.stats === 'object' ? (msg.stats as MemoryStats) : null;
+      if (memories) {
+        setConfigResp((prev) =>
+          prev
+            ? {
+                ...prev,
+                memories,
+                memory_stats: stats ?? prev.memory_stats,
+              }
+            : prev,
+        );
+      }
+      const added = Array.isArray(msg.added) ? (msg.added as unknown[]).filter((x): x is string => typeof x === 'string' && !!x) : [];
+      const updated = Array.isArray(msg.updated) ? (msg.updated as unknown[]).filter((x): x is string => typeof x === 'string' && !!x) : [];
+      if (added.length > 0) {
+        showToastRef.current(
+          added.length === 1 ? `已记入长期记忆：${added[0]}` : `已记入 ${added.length} 条长期记忆：${added.join('；')}`,
+          { duration: 5200 },
+        );
+      } else if (updated.length > 0) {
+        showToastRef.current('已更新长期记忆', { duration: 3600 });
+      }
+      return;
+    }
     const s = streamRef.current;
     if (!s || msg.request_id !== s.requestId) return;
 
@@ -1110,6 +1159,30 @@ export default function App() {
         setComputerPreview((prev) => (prev && prev.requestId === s.requestId ? { ...prev, running: false } : prev));
         break;
       }
+      case 'web_search': {
+        const stage = typeof msg.stage === 'string' ? msg.stage : '';
+        if (stage !== 'call_started' && stage !== 'call_completed') break;
+        const stepNo = Number(msg.step) || 0;
+        updateMessage(s.convId, s.msgId, (m) => ({
+          ...m,
+          webSearchCalls: mergeLiveSearchCall(m.webSearchCalls ?? [], stepNo, stage, msg.call),
+        }));
+        if (callTargetMsgRef.current === s.msgId && callPhaseRef.current !== 'off') {
+          const action = msg.call?.action;
+          if (stage === 'call_completed') {
+            setCallSearching('已完成联网搜索，正在整理答案…');
+          } else if (action?.type === 'search' && action.queries?.length) {
+            setCallSearching(`正在联网搜索：${action.queries.join('、')}`);
+          } else if (action?.type === 'open_page') {
+            setCallSearching('正在打开网页…');
+          } else if (action?.type === 'find_in_page') {
+            setCallSearching('正在页内查找…');
+          } else {
+            setCallSearching('正在联网搜索…');
+          }
+        }
+        break;
+      }
       case 'chat_delta': {
         const contentDelta = typeof msg.content === 'string' ? msg.content : '';
         const reasoningDelta = typeof msg.reasoning === 'string' ? msg.reasoning : '';
@@ -1121,6 +1194,9 @@ export default function App() {
           content: m.content + contentDelta,
           reasoning: reasoningDelta ? (m.reasoning || '') + reasoningDelta : m.reasoning,
         }));
+        if (callTargetMsgRef.current === s.msgId && callPhaseRef.current !== 'off' && contentDelta) {
+          setCallSearching('');
+        }
         if (
           callTargetMsgRef.current === s.msgId &&
           (callPhaseRef.current === 'thinking' ||
@@ -1156,16 +1232,23 @@ export default function App() {
           typeof msg.content === 'string' && msg.content.length > 0 ? msg.content : s.accumulatedContent;
         const finalReasoning =
           typeof msg.reasoning === 'string' && msg.reasoning.length > 0 ? msg.reasoning : s.accumulatedReasoning;
+        const finalServerCalls = flattenServerSteps(msg.server_tool_calls);
+        const finalAnnotations = normalizeAnnotations(msg.annotations);
         computerBusyRef.current = false;
+        setCallSearching('');
         setComputerPreview((prev) => (prev && prev.requestId === s.requestId ? { ...prev, running: false } : prev));
         updateMessage(s.convId, s.msgId, (m) => ({
           ...m,
           content: finalContent,
           reasoning: finalReasoning || undefined,
+          webSearchCalls: finalServerCalls.length > 0 ? finalServerCalls : m.webSearchCalls,
+          citations: finalAnnotations.length > 0 ? finalAnnotations : finalServerCalls.length > 0 ? [] : m.citations,
           stopped: false,
           error: finalContent.trim()
             ? undefined
-            : { message: '模型没有返回内容，请重试。', code: 'empty_response' },
+            : finalServerCalls.length > 0 || (m.webSearchCalls?.length ?? 0) > 0
+              ? undefined
+              : { message: '模型没有返回内容，请重试。', code: 'empty_response' },
         }));
         setStreamState(null);
         const cfg = configRef.current;
@@ -1212,6 +1295,7 @@ export default function App() {
       }
       case 'chat_cancelled': {
         computerBusyRef.current = false;
+        setCallSearching('');
         setComputerPreview((prev) => (prev && prev.requestId === s.requestId ? { ...prev, running: false } : prev));
         const content =
           typeof msg.content === 'string' && msg.content.length > 0 ? msg.content : s.accumulatedContent;
@@ -1232,6 +1316,7 @@ export default function App() {
       }
       case 'chat_error': {
         computerBusyRef.current = false;
+        setCallSearching('');
         setComputerPreview(null);
         const errMessage = typeof msg.message === 'string' && msg.message ? msg.message : '对话请求失败，请稍后重试。';
         updateMessage(s.convId, s.msgId, (m) => ({
@@ -1248,6 +1333,7 @@ export default function App() {
         break;
       }
       case 'error': {
+        setCallSearching('');
         const errMessage = typeof msg.message === 'string' && msg.message ? msg.message : '请求出错，请重试。';
         updateMessage(s.convId, s.msgId, (m) => ({
           ...m,
@@ -1271,6 +1357,7 @@ export default function App() {
   function handleConnection(connected: boolean) {
     setWsConnected(connected);
     if (connected) return;
+    setCallSearching('');
     const s = streamRef.current;
     if (s) {
       computerBusyRef.current = false;
@@ -1514,6 +1601,40 @@ export default function App() {
     }
   }
 
+  async function handleToggleWebSearch() {
+    const cfg = configRef.current;
+    if (!cfg) return;
+    if (!webSearchSupported(cfg)) {
+      showToast('联网搜索走 DeepSeek 官方通道，仅支持 DeepSeek 官方服务的 deepseek-flash 模型。请在「设置 → 模型与 API」中切换。', {
+        tone: 'error',
+        duration: 5600,
+      });
+      return;
+    }
+    if (computerModeRef.current) {
+      showToast('电脑模式暂不支持同时联网搜索（官方联网工具不能与电脑操作同时调用），请先退出电脑模式。', {
+        tone: 'error',
+        duration: 5200,
+      });
+      return;
+    }
+    const next = !(cfg.web_search_enabled ?? true);
+    configRef.current = { ...cfg, web_search_enabled: next };
+    setConfigResp((prev) => (prev ? { ...prev, config: { ...prev.config, web_search_enabled: next } } : prev));
+    try {
+      const resp = await backend.updateConfig({ web_search_enabled: next });
+      applyConfigResponse(resp);
+      showToast(next ? '已开启联网搜索：由模型判断是否需要搜索（DeepSeek 官方通道）' : '已关闭联网搜索', {
+        duration: next ? 4200 : 3200,
+      });
+    } catch (err) {
+      const cur = configRef.current || cfg;
+      configRef.current = { ...cur, web_search_enabled: !next };
+      setConfigResp((prev) => (prev ? { ...prev, config: { ...prev.config, web_search_enabled: !next } } : prev));
+      showToast((err as Error)?.message || '设置更新失败，请稍后重试。', { tone: 'error' });
+    }
+  }
+
   function openSettings(tab: SettingsTab) {
     if (callPhaseRef.current !== 'off') endCallRef.current();
     if (recorder.phase !== 'idle' || transcribing) abortVoiceInput();
@@ -1712,6 +1833,11 @@ export default function App() {
     callTargetMsgRef.current === computerPreview.msgId
       ? computerPreview
       : null;
+  const activePersona =
+    (configResp?.personas || []).find((p) => p.id === (config?.persona_id || 'builtin_default')) || null;
+  const customPersonaActive = !!activePersona && activePersona.id !== 'builtin_default';
+  const memoryCount = configResp?.memories?.length || 0;
+  const showMemoryBadge = !!config?.memory_enabled && memoryCount > 0;
 
   // ------------------------------------------------------------ boot screens
   if (phase === 'booting') {
@@ -1805,6 +1931,34 @@ export default function App() {
                 onOpenModelSettings={() => openSettings('api')}
               />
             )}
+            {(customPersonaActive || showMemoryBadge) && (
+              <div className="topbar-badges">
+                {customPersonaActive && activePersona && (
+                  <button
+                    type="button"
+                    className="topbar-pill topbar-persona-pill"
+                    data-testid="active-persona-pill"
+                    title={`当前人设：${activePersona.name}${activePersona.tagline ? ' · ' + activePersona.tagline : ''}（点击切换）`}
+                    onClick={() => openSettings('persona')}
+                  >
+                    <UserRound size={13} strokeWidth={1.8} />
+                    <span>{activePersona.name}</span>
+                  </button>
+                )}
+                {showMemoryBadge && (
+                  <button
+                    type="button"
+                    className="topbar-pill topbar-memory-pill"
+                    data-testid="memory-pill"
+                    title={`已启用全局记忆，共 ${memoryCount} 条（点击管理）`}
+                    onClick={() => openSettings('persona')}
+                  >
+                    <Brain size={13} strokeWidth={1.8} />
+                    <span>记忆 {memoryCount}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="topbar-title" title={activeConversation?.title || '新对话'}>
             {activeConversation?.title || '新对话'}
@@ -1829,7 +1983,10 @@ export default function App() {
                 providerName={aiName}
                 engineReady={health?.engine?.asr === 'ready'}
                 engineNotice={engineNotice}
+                persona={activePersona}
+                memoryCount={showMemoryBadge ? memoryCount : 0}
                 onOpenApiSettings={() => openSettings('api')}
+                onOpenPersonaSettings={() => openSettings('persona')}
                 onPickSuggestion={handlePickSuggestion}
                 onStartCall={() => void startCall()}
               />
@@ -1861,6 +2018,10 @@ export default function App() {
           busy={transcribing}
           autoSpeak={config?.auto_speak ?? true}
           onToggleAutoSpeak={() => void handleToggleAutoSpeak()}
+          webSearchEnabled={config?.web_search_enabled ?? true}
+          webSearchAvailable={webSearchSupported(config)}
+          webSearchBlockedByComputer={computerMode}
+          onToggleWebSearch={() => void handleToggleWebSearch()}
           computerMode={computerMode}
           onToggleComputerMode={handleToggleComputerModeClick}
           onStartCall={() => void startCall()}
@@ -1906,6 +2067,13 @@ export default function App() {
           open={settingsOpen}
           initialTab={settingsTab}
           config={configResp.config}
+          personas={configResp.personas || []}
+          personaLimits={configResp.persona_limits}
+          personaStats={configResp.persona_stats}
+          memories={configResp.memories || []}
+          memoryStats={configResp.memory_stats}
+          memoryCategories={configResp.memory_categories || ['用户画像', '偏好', '重要事项', '关系', '习惯', '其他']}
+          memoryLimits={configResp.memory_limits}
           voices={configResp.voices}
           customVoices={configResp.custom_voices || []}
           voiceStyles={configResp.voice_styles || []}
@@ -1935,6 +2103,7 @@ export default function App() {
           userText={callUserText}
           assistantText={callAssistantText}
           notice={callNotice}
+          searching={callSearching}
           error={callError}
           bargeIn={config?.call_barge_in ?? true}
           computerStep={activeCallComputer?.lastTitle || ''}

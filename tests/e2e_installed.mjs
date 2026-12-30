@@ -516,6 +516,237 @@ async function main() {
     await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
   });
 
+  await step('安装版全局记忆与自定义人设：创建人设、自动提炼记忆、系统提示词注入与持久化', async () => {
+    await page.locator('.new-chat-btn').click();
+    await page.waitForSelector('.empty-state', { timeout: 5000 });
+    await page.locator('.foot-btn').click();
+    await page.waitForSelector('.settings-modal', { timeout: 5000 });
+    await page.locator('.settings-tab', { hasText: '人设与记忆' }).click();
+    await page.waitForSelector('.persona-card', { timeout: 5000 });
+    assert.equal(await page.locator('.persona-card').count(), 5);
+    await page.locator('[data-testid="new-persona-btn"]').click();
+    await page.locator('#persona-name').fill('安装版人设');
+    await page.locator('#persona-tagline').fill('安装版测试专用');
+    await page.locator('#persona-prompt').fill('你是安装版测试人设，说话简短直接，称呼用户为朋友。');
+    await page.locator('#persona-greeting').fill('安装版人设已就位，想聊点什么？');
+    await page.locator('[data-testid="save-persona-btn"]').click();
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.persona-card .persona-name')).some((el) => el.textContent === '安装版人设'),
+      null,
+      { timeout: 10000 },
+    );
+    const customCard = page.locator('.persona-card').filter({ hasText: '安装版人设' });
+    assert.equal(await customCard.getAttribute('aria-checked'), 'true');
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/config') && r.request().method() === 'PUT'),
+      page.locator('.settings-foot .btn-primary').click(),
+    ]);
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('设置已保存')),
+      null,
+      { timeout: 5000 },
+    );
+    await page.locator('.modal-close-inline').click();
+    await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+
+    await page.waitForSelector('[data-testid="empty-persona-chip"]', { timeout: 5000 });
+    assert.equal((await page.locator('.empty-hero h1').innerText()).trim(), '安装版人设已就位，想聊点什么？');
+    assert.match(await page.locator('.topbar-persona-pill').innerText(), /安装版人设/);
+
+    // Chat triggers background memory extraction + a visible toast and top-bar badge.
+    const beforeUsers = await page.locator('.msg-user-bubble').count();
+    await page.locator('.composer-input').fill('我叫林舟，最喜欢黑色极简的设计。');
+    await page.locator('.composer-input').press('Enter');
+    await page.waitForFunction((n) => document.querySelectorAll('.msg-user-bubble').length > n, beforeUsers, { timeout: 10000 });
+    await page.waitForFunction(() => !document.querySelector('.send-btn.stop-btn'), null, { timeout: 20000 });
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.toast-text')).some((el) => /已记入.*长期记忆/.test(el.textContent || '')),
+      null,
+      { timeout: 15000 },
+    );
+    await page.waitForSelector('[data-testid="memory-pill"]', { timeout: 5000 });
+    assert.match(await page.locator('[data-testid="memory-pill"]').innerText(), /记忆 2/);
+
+    const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
+    const cfgResp = await (await fetch(`${info.baseUrl}/api/config`, { headers: { 'X-App-Token': info.token } })).json();
+    assert.match(cfgResp.config.persona_id, /^persona_[0-9a-f]{10}$/);
+    assert.equal(cfgResp.personas.find((p) => p.id === cfgResp.config.persona_id)?.name, '安装版人设');
+    assert.ok((cfgResp.memories || []).some((m) => m.content === '用户叫林舟' && m.source === 'auto'));
+    const soulPath = path.join(dataDir, 'personas', 'SOUL.md');
+    const memoryMdPath = path.join(dataDir, 'memory', 'MEMORY.md');
+    assert.ok(fs.existsSync(soulPath) && fs.existsSync(memoryMdPath), 'SOUL.md / MEMORY.md should exist');
+    assert.match(fs.readFileSync(soulPath, 'utf8'), /安装版人设/);
+    assert.match(fs.readFileSync(memoryMdPath, 'utf8'), /用户叫林舟/);
+
+    await page.locator('.foot-btn').click();
+    await page.waitForSelector('.settings-modal', { timeout: 5000 });
+    await page.locator('.settings-tab', { hasText: '人设与记忆' }).click();
+    await page.waitForSelector('.memory-list', { timeout: 5000 });
+    await page.locator('.memory-section').scrollIntoViewIfNeeded();
+    await sleep(300);
+    await page.screenshot({ path: path.join(shotDir, 'installed-11-persona-memory.png') });
+    console.log('  screenshot: installed-11-persona-memory.png');
+    await page.locator('.modal-close-inline').click();
+    await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+
+    // The next turn injects both the active persona and the freshly remembered facts.
+    const beforeUsers2 = await page.locator('.msg-user-bubble').count();
+    await page.locator('.composer-input').fill('你还记得我叫什么吗？');
+    await page.locator('.composer-input').press('Enter');
+    await page.waitForFunction((n) => document.querySelectorAll('.msg-user-bubble').length > n, beforeUsers2, { timeout: 10000 });
+    await page.waitForFunction(() => !document.querySelector('.send-btn.stop-btn'), null, { timeout: 20000 });
+    const stats = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+    const chatReqs = stats.requests.filter((r) => r.stream && !r.has_tools && !r.memory_extract);
+    const personaChat = chatReqs.find((r) => r.last_user.includes('我叫林舟'));
+    assert.ok(personaChat, 'first installed persona chat missing');
+    assert.equal(personaChat.persona_prompt, true);
+    assert.match(personaChat.system_text, /## 当前人设：安装版人设/);
+    const memoryChat = [...chatReqs].reverse().find((r) => r.last_user.includes('你还记得我叫什么吗'));
+    assert.ok(memoryChat, 'second installed memory chat missing');
+    assert.equal(memoryChat.persona_prompt, true);
+    assert.equal(memoryChat.memory_prompt, true);
+    assert.match(memoryChat.system_text, /## 全局记忆/);
+    assert.match(memoryChat.system_text, /用户叫林舟/);
+    assert.match(memoryChat.system_text, /用户喜欢黑色极简风格/);
+
+    // Delete the active custom persona → fallback to default; clear all memories.
+    await page.locator('.foot-btn').click();
+    await page.waitForSelector('.settings-modal', { timeout: 5000 });
+    await page.locator('.settings-tab', { hasText: '人设与记忆' }).click();
+    await page.waitForSelector('.persona-card', { timeout: 5000 });
+    const delCard = page.locator('.persona-card').filter({ hasText: '安装版人设' });
+    await delCard.locator('.persona-action-btn.danger').click();
+    await delCard.locator('.custom-voice-confirm-btn').click();
+    await page.waitForFunction(
+      () => !Array.from(document.querySelectorAll('.persona-card .persona-name')).some((el) => el.textContent === '安装版人设'),
+      null,
+      { timeout: 10000 },
+    );
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('已删除人设')),
+      null,
+      { timeout: 5000 },
+    );
+    await page.locator('.memory-clear-btn').click();
+    await page.locator('.memory-toolbar .btn-danger').click();
+    await page.waitForFunction(() => document.querySelectorAll('.memory-item').length === 0, null, { timeout: 8000 });
+    await page.waitForSelector('[data-testid="memory-empty"]', { timeout: 5000 });
+    await page.locator('.modal-close-inline').click();
+    await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+    await page.waitForFunction(() => !document.querySelector('[data-testid="active-persona-pill"]'), null, { timeout: 4000 });
+    await page.waitForFunction(() => !document.querySelector('[data-testid="memory-pill"]'), null, { timeout: 4000 });
+    const afterResp = await (await fetch(`${info.baseUrl}/api/config`, { headers: { 'X-App-Token': info.token } })).json();
+    assert.equal(afterResp.config.persona_id, 'builtin_default');
+    assert.equal((afterResp.memories || []).length, 0);
+    assert.ok(!fs.readFileSync(soulPath, 'utf8').includes('当前人设：安装版人设'));
+    assert.ok(!fs.readFileSync(memoryMdPath, 'utf8').includes('用户叫林舟'));
+  });
+
+  await step('安装版联网搜索：DeepSeek 官方通道按需搜索、引用来源与开关', async () => {
+    const toggle = page.locator('[data-testid="web-search-toggle"]');
+    await toggle.waitFor({ timeout: 5000 });
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+
+    // Model decides not to search on an ordinary message: no search panel.
+    const beforeUsers = await page.locator('.msg-user-bubble').count();
+    await page.locator('.composer-input').fill('好的，普通问候一下');
+    await page.locator('.composer-input').press('Enter');
+    await page.waitForFunction((n) => document.querySelectorAll('.msg-user-bubble').length > n, beforeUsers, { timeout: 10000 });
+    await page.waitForFunction(() => !document.querySelector('.send-btn.stop-btn'), null, { timeout: 25000 });
+    const lastNormal = page.locator('.msg-assistant').last();
+    await lastNormal.locator('.markdown-body').waitFor({ timeout: 10000 });
+    assert.equal(await lastNormal.locator('[data-testid="web-search-panel"]').count(), 0);
+
+    // Let toasts from the previous step dismiss so the web-search screenshot is clean.
+    await page.waitForFunction(() => document.querySelectorAll('.toast').length === 0, null, { timeout: 12000 }).catch(() => {});
+
+    // Search request goes through the official server-side tool and renders citations + sources.
+    const beforeSearch = await page.locator('.msg-user-bubble').count();
+    await page.locator('.composer-input').fill('帮我联网搜索一下宁波今天的天气');
+    await page.locator('.composer-input').press('Enter');
+    await page.waitForFunction((n) => document.querySelectorAll('.msg-user-bubble').length > n, beforeSearch, { timeout: 10000 });
+    await page.waitForSelector('[data-testid="web-search-panel"]', { timeout: 8000 });
+    await page.waitForFunction(
+      () => {
+        const els = document.querySelectorAll('.msg-assistant .markdown-body');
+        const el = els[els.length - 1];
+        return (el?.textContent || '').includes('宁波今天晴');
+      },
+      null,
+      { timeout: 20000 },
+    );
+    await page.waitForFunction(() => !document.querySelector('.send-btn.stop-btn'), null, { timeout: 25000 });
+    const lastSearch = page.locator('.msg-assistant').last();
+    const panel = lastSearch.locator('[data-testid="web-search-panel"]');
+    await panel.waitFor({ timeout: 5000 });
+    assert.match(await panel.innerText(), /已联网搜索/);
+    assert.match(await panel.innerText(), /1 次搜索/);
+    const citeLinks = lastSearch.locator('.markdown-body a.citation-link');
+    assert.equal(await citeLinks.count(), 2);
+    assert.equal(await citeLinks.nth(0).getAttribute('href'), 'https://weather.example/nb');
+    assert.equal(await citeLinks.nth(1).getAttribute('href'), 'https://forecast.example/nb');
+    const sources = lastSearch.locator('[data-testid="web-sources"]');
+    await sources.waitFor({ timeout: 5000 });
+    assert.match(await sources.innerText(), /参考来源/);
+    assert.match(await sources.innerText(), /宁波天气预报/);
+    assert.match(await sources.innerText(), /宁波一周天气与出行建议/);
+    await sleep(250);
+    await page.screenshot({ path: path.join(shotDir, 'installed-12-web-search.png') });
+    console.log('  screenshot: installed-12-web-search.png');
+
+    const stats = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+    const searchReq = [...stats.requests]
+      .reverse()
+      .find((r) => r.stream && !r.memory_extract && r.last_user.includes('帮我联网搜索一下宁波今天的天气'));
+    assert.ok(searchReq, 'installed web search request missing');
+    assert.equal(searchReq.web_search_declared, true);
+    assert.deepEqual(searchReq.server_tools, ['deepseek_web_search']);
+    assert.equal(searchReq.has_tools, false);
+    assert.ok(
+      stats.requests.some((r) => r.memory_extract && !r.tools_declared && !r.web_search_declared),
+      'installed memory extraction must not declare web search tools',
+    );
+
+    // Toggle off from composer: official tool is no longer declared and no panel appears.
+    await toggle.click();
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="web-search-toggle"]')?.getAttribute('aria-pressed') === 'false',
+      null,
+      { timeout: 5000 },
+    );
+    const beforeOff = await page.locator('.msg-user-bubble').count();
+    await page.locator('.composer-input').fill('帮我联网搜索一下宁波明天的天气');
+    await page.locator('.composer-input').press('Enter');
+    await page.waitForFunction((n) => document.querySelectorAll('.msg-user-bubble').length > n, beforeOff, { timeout: 10000 });
+    await page.waitForFunction(() => !document.querySelector('.send-btn.stop-btn'), null, { timeout: 20000 });
+    const lastOff = page.locator('.msg-assistant').last();
+    await lastOff.locator('.markdown-body').waitFor({ timeout: 10000 });
+    assert.equal(await lastOff.locator('[data-testid="web-search-panel"]').count(), 0);
+    const statsOff = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+    const offReq = [...statsOff.requests]
+      .reverse()
+      .find((r) => r.stream && !r.memory_extract && r.last_user.includes('宁波明天的天气'));
+    assert.ok(offReq, 'installed toggle-off request missing');
+    assert.equal(offReq.web_search_declared, false);
+    assert.equal(offReq.tools_declared, false);
+
+    await toggle.click();
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="web-search-toggle"]')?.getAttribute('aria-pressed') === 'true',
+      null,
+      { timeout: 5000 },
+    );
+    const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
+    let persisted = null;
+    for (let i = 0; i < 30; i += 1) {
+      const cfgResp = await (await fetch(`${info.baseUrl}/api/config`, { headers: { 'X-App-Token': info.token } })).json();
+      persisted = cfgResp.config.web_search_enabled;
+      if (persisted === true) break;
+      await sleep(150);
+    }
+    assert.equal(persisted, true);
+  });
+
   await step('安装版运行日志与资源校验', async () => {
     const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
     assert.ok(fs.existsSync(info.logPath), `missing log: ${info.logPath}`);

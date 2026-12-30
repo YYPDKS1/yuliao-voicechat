@@ -1,25 +1,68 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   AlertCircle,
   Check,
   Copy,
+  Globe,
   Loader2,
   Monitor,
   RotateCcw,
+  Search,
   Settings,
   Sparkles,
   Square,
   Volume2,
 } from 'lucide-react';
-import type { ChatMessage } from '../types';
+import type { ChatMessage, WebSearchCall } from '../types';
 import { modelDisplayName, formatClock } from '../lib/format';
+import {
+  buildCitationView,
+  isSearchCallPending,
+  searchCallSummary,
+} from '../lib/search';
 import { Logo } from './Logo';
 
 const markdownComponents: Components = {
-  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
+  a: ({ node: _node, children, ...props }) => {
+    const text = Array.isArray(children) ? children.map((c) => String(c ?? '')).join('') : String(children ?? '');
+    const isCitation = /^\d+$/.test(text.trim());
+    return (
+      <a
+        {...props}
+        className={isCitation ? 'citation-link' : undefined}
+        title={isCitation ? `查看来源 ${text.trim()}` : undefined}
+        target="_blank"
+        rel="noreferrer"
+      >
+        {children}
+      </a>
+    );
+  },
 };
+
+function describeSearchCall(call: WebSearchCall): { label: string; detail: string } {
+  const action = call.action || { type: 'search' };
+  const queries = action.queries ?? [];
+  if (action.type === 'search') {
+    const deep = /deep/i.test(call.kind || '');
+    return {
+      label: deep ? '深度搜索' : queries.length > 1 ? `搜索 ${queries.length} 组关键词` : '搜索',
+      detail: queries.join(' · ') || (deep ? '正在深度检索资料' : '正在搜索网页'),
+    };
+  }
+  if (action.type === 'open_page') {
+    return { label: '打开网页', detail: call.page?.title || action.url || '' };
+  }
+  if (action.type === 'find_in_page') {
+    return { label: '页内查找', detail: action.pattern ? `“${action.pattern}” · ${action.url || ''}` : action.url || '' };
+  }
+  if (action.type === 'read_link') {
+    return { label: '读取链接', detail: action.url || '' };
+  }
+  return { label: '联网检索', detail: action.url || queries.join(' · ') };
+}
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -47,6 +90,7 @@ function settingsHelpful(code?: string): boolean {
       'insufficient_balance',
       'vision_unsupported',
       'tools_unsupported',
+      'web_search_unsupported',
     ].includes(code)
   );
 }
@@ -70,10 +114,30 @@ export function MessageItem({
   const hadContentRef = useRef(!!message.content);
   const steps = message.computerSteps ?? [];
   const [stepsOpen, setStepsOpen] = useState(false);
+  const webCalls = useMemo(() => message.webSearchCalls ?? [], [message.webSearchCalls]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const hadSearchRef = useRef(webCalls.length > 0);
+  const hadContentForSearchRef = useRef(!!message.content);
 
   useEffect(() => {
     if (streaming && steps.length > 0) setStepsOpen(true);
   }, [streaming, steps.length]);
+
+  // Live UX: open search activity while the model is searching, fold it once the answer starts.
+  useEffect(() => {
+    const hasContent = !!message.content;
+    if (streaming) {
+      if (webCalls.length > 0 && !hadSearchRef.current && !hasContent) setSearchOpen(true);
+      if (hasContent && !hadContentForSearchRef.current) setSearchOpen(false);
+    }
+    hadSearchRef.current = webCalls.length > 0;
+    hadContentForSearchRef.current = hasContent;
+  }, [streaming, webCalls.length, message.content]);
+
+  const citationView = useMemo(
+    () => buildCitationView(message.content || '', webCalls, message.citations, streaming),
+    [message.content, webCalls, message.citations, streaming],
+  );
 
   // Live UX: expand reasoning as soon as it starts streaming, collapse it when the answer begins.
   useEffect(() => {
@@ -102,10 +166,39 @@ export function MessageItem({
   };
 
   const stepRunning = steps.some((st) => st.status === 'running');
+  const searchPending = webCalls.some(isSearchCallPending);
+  const searchRunning = streaming && webCalls.length > 0 && searchPending;
+  const searchCounts = searchCallSummary(webCalls);
   const showTyping = streaming && !message.content && !stepRunning;
   const showReasoning = !!message.reasoning || (streaming && !!message.thinking && !message.content);
   const modelLabel = message.model ? modelDisplayName({ model: message.model, thinking: message.thinking }) : '';
   const showActions = !streaming && !!message.content;
+  const sources = citationView.sources;
+  const hasAnswerCitations = (message.citations?.length ?? 0) > 0;
+  const searchMeta = [
+    searchCounts.searches > 0 ? `${searchCounts.searches} 次搜索` : '',
+    searchCounts.pages > 0 ? `${searchCounts.pages} 次查阅` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const searchTitle = searchRunning
+    ? message.thinking
+      ? '正在深度思考搜索'
+      : '正在联网搜索'
+    : webCalls.length > 0 && streaming && !message.content
+      ? '已完成联网搜索，正在整理答案'
+      : '已联网搜索';
+  const typingText = searchRunning
+    ? message.thinking
+      ? '正在深度思考搜索'
+      : '正在联网搜索'
+    : webCalls.length > 0
+      ? '正在整理搜索结果'
+      : steps.length > 0
+        ? '正在整理结果'
+        : message.thinking
+          ? '正在思考'
+          : '正在生成回复';
 
   return (
     <div className="msg msg-assistant">
@@ -118,6 +211,7 @@ export function MessageItem({
             <span>{modelLabel}</span>
             {message.voice && <span className="msg-tag">语音提问</span>}
             {message.computer && <span className="msg-tag">电脑模式</span>}
+            {webCalls.length > 0 && <span className="msg-tag">联网搜索</span>}
             <span className="msg-time">{formatClock(message.createdAt)}</span>
           </div>
         )}
@@ -188,23 +282,107 @@ export function MessageItem({
           </details>
         )}
 
+        {webCalls.length > 0 && (
+          <details
+            className="web-search"
+            data-testid="web-search-panel"
+            open={searchOpen}
+            onToggle={(e) => setSearchOpen((e.currentTarget as HTMLDetailsElement).open)}
+          >
+            <summary className="web-search-summary">
+              <Globe size={14} strokeWidth={1.8} />
+              <span className="web-search-title">{searchTitle}</span>
+              {searchMeta && <span className="web-search-meta">{searchMeta}</span>}
+              {searchRunning && <Loader2 size={13} className="spin web-search-spinner" />}
+              {!searchRunning && sources.length > 0 && (
+                <span className="web-search-meta">{sources.length} 个来源</span>
+              )}
+            </summary>
+            <div className="web-search-body">
+              {webCalls.map((call) => {
+                const pending = isSearchCallPending(call);
+                const failed = call.status === 'failed' || !!call.error;
+                const info = describeSearchCall(call);
+                return (
+                  <div
+                    key={call.id || `${call.step ?? 0}-${call.index}`}
+                    className={`web-search-call ${failed ? 'is-failed' : pending ? 'is-pending' : 'is-done'}`}
+                  >
+                    <span className="web-search-call-icon" aria-hidden="true">
+                      {pending ? (
+                        <Loader2 size={13} className="spin" />
+                      ) : failed ? (
+                        <AlertCircle size={13} strokeWidth={1.9} />
+                      ) : (
+                        <Search size={13} strokeWidth={1.9} />
+                      )}
+                    </span>
+                    <div className="web-search-call-main">
+                      <span className="web-search-call-label">{info.label}</span>
+                      {info.detail && <span className="web-search-call-detail">{info.detail}</span>}
+                      {failed && call.error?.code && (
+                        <span className="web-search-call-error">搜索未成功（{call.error.code}）</span>
+                      )}
+                    </div>
+                    {call.sources && call.sources.length > 0 && (
+                      <span className="web-search-call-count">{call.sources.length} 个结果</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </details>
+        )}
+
         {message.content && (
           <div className={`markdown-body${streaming ? ' streaming' : ''}`}>
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-              {message.content}
+              {citationView.content}
             </ReactMarkdown>
           </div>
         )}
 
+        {!streaming && sources.length > 0 && (
+          <div className="web-sources" data-testid="web-sources">
+            <div className="web-sources-head">
+              <Globe size={13} strokeWidth={1.8} />
+              <span>{hasAnswerCitations ? '参考来源' : '搜索来源'}</span>
+              <span className="web-sources-count">{sources.length}</span>
+            </div>
+            <ol className="web-sources-list">
+              {sources.map((src) => (
+                <li key={src.url} className="web-source-item">
+                  <a
+                    className="web-source-link"
+                    href={src.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={src.title}
+                  >
+                    <span className="web-source-num">{src.number}</span>
+                    <span className="web-source-body">
+                      <span className="web-source-title">{src.title}</span>
+                      <span className="web-source-meta">
+                        {src.siteName || src.host}
+                        {src.snippet ? ` · ${src.snippet}` : ''}
+                      </span>
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+
         {showTyping && !showReasoning && (
-          <div className="typing-line">
-            <span>{steps.length > 0 ? '正在整理结果' : message.thinking ? '正在思考' : '正在生成回复'}</span>
+          <div className="typing-line" data-testid={searchRunning ? 'web-search-typing' : undefined}>
+            <span>{typingText}</span>
             <span className="typing-dots"><i /><i /><i /></span>
           </div>
         )}
         {showTyping && showReasoning && !message.reasoning && (
           <div className="typing-line typing-line-quiet">
-            <span>正在生成回复</span>
+            <span>{searchRunning ? '正在联网搜索' : '正在生成回复'}</span>
             <span className="typing-dots"><i /><i /><i /></span>
           </div>
         )}

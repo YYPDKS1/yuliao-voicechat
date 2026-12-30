@@ -82,6 +82,139 @@ export interface ConnectionTestResponse {
   provider?: string;
 }
 
+export interface Persona {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  system_prompt: string;
+  speaking_style: string;
+  boundaries: string;
+  greeting: string;
+  builtin: boolean;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface PersonaLimits {
+  max_custom: number;
+  max_name_chars: number;
+  max_tagline_chars: number;
+  max_desc_chars: number;
+  max_prompt_chars: number;
+  max_style_chars: number;
+  max_boundaries_chars: number;
+  max_greeting_chars: number;
+}
+
+export interface PersonaStats {
+  total: number;
+  builtin: number;
+  custom: number;
+  max_custom: number;
+}
+
+export interface PersonaPayload {
+  name: string;
+  tagline?: string;
+  description?: string;
+  system_prompt: string;
+  speaking_style?: string;
+  boundaries?: string;
+  greeting?: string;
+}
+
+export interface PersonaMutationResponse {
+  ok: boolean;
+  persona?: Persona;
+  personas: Persona[];
+  active_id?: string;
+  deleted?: string;
+  config?: ConfigResponse;
+}
+
+export interface MemoryItem {
+  id: string;
+  content: string;
+  category: string;
+  pinned: boolean;
+  source: string;
+  created_at: number;
+  updated_at: number;
+  conversation_id?: string;
+  conversation_title?: string;
+}
+
+export interface MemoryStats {
+  total: number;
+  pinned: number;
+  auto: number;
+  explicit: number;
+  manual: number;
+  max_items: number;
+  updated_at: number;
+}
+
+export interface MemoryLimits {
+  max_items: number;
+  max_chars: number;
+}
+
+export interface MemoryMutationResponse {
+  ok: boolean;
+  memory?: MemoryItem;
+  memories: MemoryItem[];
+  stats: MemoryStats;
+  deleted?: string | number;
+}
+
+export interface WebSearchSource {
+  type?: string;
+  url: string;
+  title: string;
+  snippet?: string;
+  site_name?: string;
+  site_icon?: string;
+  published_at?: string;
+}
+
+export interface WebSearchAction {
+  type: 'search' | 'open_page' | 'find_in_page' | 'read_link' | string;
+  queries?: string[];
+  url?: string;
+  pattern?: string;
+}
+
+export interface WebSearchCall {
+  index: number;
+  step?: number;
+  id: string;
+  type: string;
+  kind: string;
+  action: WebSearchAction;
+  status?: string;
+  sources?: WebSearchSource[];
+  page?: { url: string; title: string; published_at?: string } | null;
+  error?: { code: string } | null;
+}
+
+export interface CitationAnnotation {
+  type?: string;
+  url: string;
+  title: string;
+  start_index: number;
+  end_index: number;
+}
+
+export interface CitationSource {
+  number: number;
+  url: string;
+  title: string;
+  host: string;
+  siteName?: string;
+  snippet?: string;
+}
+
 export interface BackendConfig {
   has_api_key: boolean;
   api_key_hint: string;
@@ -102,6 +235,10 @@ export interface BackendConfig {
   auto_stop: boolean;
   asr_language: string;
   call_barge_in: boolean;
+  persona_id: string;
+  memory_enabled: boolean;
+  memory_auto_capture: boolean;
+  web_search_enabled?: boolean;
 }
 
 export interface ConfigResponse {
@@ -112,6 +249,13 @@ export interface ConfigResponse {
   model_presets: ModelPreset[];
   api_providers: ApiProvider[];
   default_system_prompt: string;
+  personas?: Persona[];
+  persona_limits?: PersonaLimits;
+  persona_stats?: PersonaStats;
+  memories?: MemoryItem[];
+  memory_stats?: MemoryStats;
+  memory_categories?: string[];
+  memory_limits?: MemoryLimits;
   version: string;
 }
 
@@ -197,6 +341,8 @@ export interface ChatMessage {
   voice?: boolean;
   computer?: boolean;
   computerSteps?: ComputerStep[];
+  webSearchCalls?: WebSearchCall[];
+  citations?: CitationAnnotation[];
   error?: { message: string; code?: string };
   stopped?: boolean;
 }
@@ -226,6 +372,11 @@ export interface WSMessage {
   seq?: number;
   text?: string;
   duration_ms?: number;
+  stage?: string;
+  step?: number;
+  call?: WebSearchCall;
+  server_tool_calls?: WebSearchCall[] | unknown;
+  annotations?: CitationAnnotation[] | unknown;
   [key: string]: unknown;
 }
 
@@ -239,7 +390,7 @@ export interface ToastItem {
 
 export type Theme = 'light' | 'dark';
 
-export type SettingsTabType = 'api' | 'voice' | 'general';
+export type SettingsTabType = 'api' | 'persona' | 'voice' | 'general';
 
 export type VoiceCallPhase =
   | 'off'
