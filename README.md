@@ -300,6 +300,7 @@
 - 在线地址：<https://yypdks1.github.io/yuliao-voicechat/>
 - 发布方式：GitHub Pages，源为 `main` 分支的 `/docs` 目录（已放置 `.nojekyll`，无需 Jekyll 构建）
 - 本地预览：`python -m http.server 5180 -d docs`，然后打开 <http://127.0.0.1:5180/>
+- 视觉：黑白极简（GPT 风格），默认浅色主题、可一键切换纯黑深色；页面装饰保持黑白，产品截图与配色预览保留原色
 - 交互：滚动驱动的平移 / 缩放镜头、横向画廊、点击图片打开可拖动、滚轮与双指缩放的查看器；同时支持浅色 / 深色主题、移动端菜单和页面间 View Transition，全部尊重系统的「减少动态效果」设置
 - 页面中的下载按钮指向本仓库的 GitHub Releases；截图来自 `screenshots/`，已复制到 `docs/assets/screenshots/`
 - 首页 `#contact` 保留开发者微信二维码入口（Release 说明与新页面可继续引用）

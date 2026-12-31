@@ -26,7 +26,7 @@
       button.setAttribute('aria-label', label);
       button.setAttribute('title', label);
     });
-    if (themeMeta) themeMeta.setAttribute('content', isDark ? '#06060a' : '#f2f1ec');
+    if (themeMeta) themeMeta.setAttribute('content', isDark ? '#000000' : '#ffffff');
   }
 
   function applyTheme(theme) {
