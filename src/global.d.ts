@@ -23,6 +23,7 @@ export interface MouseOverlayPayload {
 export interface VoiceChatBridge {
   getBackendInfo: () => Promise<BackendInfo>;
   updateMouseOverlay: (payload: MouseOverlayPayload) => Promise<boolean>;
+  chooseFolder: (defaultPath?: string) => Promise<string>;
   minimize: () => Promise<void>;
   toggleMaximize: () => Promise<boolean>;
   close: () => Promise<void>;

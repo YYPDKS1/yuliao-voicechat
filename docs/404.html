@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN" class="no-js" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>页面走丢了 — 语聊 VoiceChat</title>
+  <meta name="robots" content="noindex">
+  <meta name="description" content="页面未找到。回到语聊 VoiceChat 首页，继续查看 AI 能力、声音、电脑模式、外观与下载。">
+  <meta name="theme-color" content="#06060a">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/site.css">
+  <script>
+    (function () {
+      var r = document.documentElement;
+      r.classList.remove('no-js');
+      try {
+        var t = localStorage.getItem('vc-theme');
+        if (t === 'light' || t === 'dark') r.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" data-header>
+    <div class="nav-shell">
+      <a class="brand" href="index.html" aria-label="语聊 VoiceChat 首页">
+        <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+        <span class="brand-cn">语聊</span>
+        <span class="brand-en">VoiceChat</span>
+      </a>
+      <nav class="primary-nav" aria-label="主导航">
+        <a href="index.html">首页</a>
+        <a href="ai.html">AI 能力</a>
+        <a href="voice.html">声音</a>
+        <a href="computer.html">电脑模式</a>
+        <a href="appearance.html">外观</a>
+        <a href="download.html">下载</a>
+      </nav>
+      <div class="nav-tools">
+        <button class="icon-button" type="button" data-theme-toggle aria-label="切换到浅色主题">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+        </button>
+        <a class="nav-repo" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener" aria-label="在 GitHub 查看源码">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.39.97.1-.75.4-1.27.73-1.56-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.07 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.5 3.17-1.18 3.17-1.18.63 1.6.23 2.77.11 3.07.75.81 1.2 1.84 1.2 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.05.78 2.12v3.14c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <button class="icon-button menu-button" type="button" data-menu-toggle aria-label="打开导航菜单" aria-expanded="false" aria-controls="mobile-menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobile-menu" data-mobile-menu aria-hidden="true" inert>
+      <nav aria-label="移动端导航">
+        <a href="index.html">首页 <span>01</span></a>
+        <a href="ai.html">AI 能力 <span>02</span></a>
+        <a href="voice.html">声音 <span>03</span></a>
+        <a href="computer.html">电脑模式 <span>04</span></a>
+        <a href="appearance.html">外观 <span>05</span></a>
+        <a href="download.html">下载 <span>06</span></a>
+        <a href="changelog.html">更新日志 <span>07</span></a>
+      </nav>
+      <div class="mobile-menu-foot">
+        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.8.0 <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-ghost btn-block" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero page-hero--center">
+      <div class="container">
+        <div class="page-hero-copy" data-stagger>
+          <p class="kicker reveal"><span>404</span> Page not found</p>
+          <h1 class="reveal">这一页，<br><span class="grad-text">走丢了。</span></h1>
+          <p class="lead reveal">链接可能已经更新，或者这个页面从未存在。回到首页，或者直接去下载 VoiceChat 2.8.0。</p>
+          <div class="hero-actions reveal">
+            <a class="btn btn-primary" href="index.html">回到首页 <span class="arr" aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" href="download.html">前往下载</a>
+          </div>
+          <div class="jump-links reveal">
+            <a href="ai.html">AI 能力</a>
+            <a href="voice.html">声音</a>
+            <a href="computer.html">电脑模式</a>
+            <a href="appearance.html">外观</a>
+            <a href="changelog.html">更新日志</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-lead">
+          <a class="brand" href="index.html" aria-label="语聊 VoiceChat 首页">
+            <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+            <span class="brand-cn">语聊</span>
+            <span class="brand-en">VoiceChat</span>
+          </a>
+          <p class="footer-big">把 AI，<br><em class="serif">放进桌面。</em></p>
+          <p class="footer-note">一款安静、快速，可以把语音、屏幕、电脑和整个工作流交给 AI 的 Windows 应用。</p>
+        </div>
+        <div class="footer-cols">
+          <div class="footer-col">
+            <p class="footer-col-title">产品</p>
+            <a href="ai.html">AI 能力</a>
+            <a href="voice.html">声音</a>
+            <a href="computer.html">电脑模式</a>
+            <a href="appearance.html">外观</a>
+          </div>
+          <div class="footer-col">
+            <p class="footer-col-title">资源</p>
+            <a href="download.html">下载与安装</a>
+            <a href="changelog.html">更新日志</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat#readme" target="_blank" rel="noopener">使用说明</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat/releases" target="_blank" rel="noopener">全部 Releases</a>
+          </div>
+          <div class="footer-col">
+            <p class="footer-col-title">连接</p>
+            <a href="index.html#contact">加开发者微信</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat/issues" target="_blank" rel="noopener">问题反馈</a>
+            <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">获取 API Key</a>
+          </div>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <p>© 2026–2027 VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可</p>
+        <p>v2.8.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

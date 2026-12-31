@@ -1,16 +1,21 @@
 import { type ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Bot,
   Brain,
   Check,
   CheckCircle2,
+  Cloud,
   Copy,
   ExternalLink,
   Eye,
   EyeOff,
   FileText,
   FolderOpen,
+  Gauge,
+  Image as ImageIcon,
   KeyRound,
+  Laptop,
   Loader2,
   Moon,
   Pencil,
@@ -18,6 +23,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -27,15 +33,23 @@ import {
   Upload,
   UserRound,
   Volume2,
+  Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
+  AgentEngine,
+  AppearancePalette,
+  AppearanceSettings,
   ApiProtocol,
   ApiProvider,
   BackendConfig,
   BackendInfo,
+  BalanceResponse,
   ConfigResponse,
   FetchedModel,
+  GlassMode,
+  LocalModelsStatus,
   MemoryItem,
   MemoryLimits,
   MemoryStats,
@@ -44,16 +58,30 @@ import type {
   PersonaLimits,
   PersonaPayload,
   PersonaStats,
+  SystemVoice,
+  TerminalShell,
   Theme,
+  UiStyle,
   VoiceOption,
   VoiceStyle,
 } from '../types';
 import { backend } from '../lib/backend';
 import { decodeReferenceAudioFile, getAudioContext, type DecodedReferenceAudio } from '../lib/audio';
 import { findPreset, formatDuration, languageLabel } from '../lib/format';
+import {
+  ACCENT_PRESETS,
+  DEFAULT_APPEARANCE,
+  GLASS_PRESETS,
+  PALETTE_PRESETS,
+  UI_STYLE_PRESETS,
+  appearanceFromConfig,
+  imageFileToAppearanceDataUrl,
+} from '../lib/appearance';
 import { Logo } from './Logo';
+import { AgentTerminalSettings } from './AgentTerminalSettings';
+import { LocalModelsCard } from './LocalModelsCard';
 
-export type SettingsTab = 'api' | 'persona' | 'voice' | 'general';
+export type SettingsTab = 'api' | 'persona' | 'voice' | 'agent' | 'general';
 
 interface SettingsModalProps {
   open: boolean;
@@ -79,6 +107,7 @@ interface SettingsModalProps {
   onThemeChange: (theme: Theme) => void;
   onClose: () => void;
   onSaved: (resp: ConfigResponse) => void;
+  onAppearancePreview?: (settings: AppearanceSettings | null) => void;
   onClearHistory: () => void;
   onOpenDataDir: () => void;
   onOpenLog: () => void;
@@ -127,6 +156,14 @@ function memorySourceLabel(source: string): string {
   if (source === 'explicit') return '对话记住';
   if (source === 'manual') return '手动添加';
   return source || '手动添加';
+}
+
+function formatMoney(value: number | null | undefined, currency = 'CNY'): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  const cur = (currency || 'CNY').toUpperCase();
+  const symbol = cur === 'CNY' ? '¥' : cur === 'USD' ? '$' : cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : `${cur} `;
+  const abs = Math.abs(value);
+  return `${value < 0 ? '-' : ''}${symbol}${abs >= 1000 ? abs.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : abs.toFixed(2)}`;
 }
 
 function Switch({
@@ -180,6 +217,7 @@ export function SettingsModal(props: SettingsModalProps) {
     onThemeChange,
     onClose,
     onSaved,
+    onAppearancePreview,
     onClearHistory,
     onOpenDataDir,
     onOpenLog,
@@ -193,6 +231,22 @@ export function SettingsModal(props: SettingsModalProps) {
   const mlimits = memoryLimits || DEFAULT_MEMORY_LIMITS;
 
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [tabMotion, setTabMotion] = useState<'none' | 'forward' | 'back'>('none');
+
+  // ---- appearance draft (2.7.0): live-previewed, persisted on save
+  const initialAppearance = appearanceFromConfig(config);
+  const [appBgImage, setAppBgImage] = useState(initialAppearance.appearance_bg_image);
+  const [appBgBlur, setAppBgBlur] = useState(initialAppearance.appearance_bg_blur);
+  const [appBgDim, setAppBgDim] = useState(initialAppearance.appearance_bg_dim);
+  const [appGlassMode, setAppGlassMode] = useState<GlassMode>(initialAppearance.appearance_glass_mode);
+  const [appGlassStrength, setAppGlassStrength] = useState(initialAppearance.appearance_glass_strength);
+  const [appAccent, setAppAccent] = useState(initialAppearance.appearance_accent);
+  const [appPalette, setAppPalette] = useState<AppearancePalette>(initialAppearance.appearance_palette);
+  const [appTone, setAppTone] = useState(initialAppearance.appearance_tone);
+  const [appUiStyle, setAppUiStyle] = useState<UiStyle>(initialAppearance.appearance_ui_style);
+  const [appearanceBusy, setAppearanceBusy] = useState(false);
+  const [appearanceError, setAppearanceError] = useState<string | null>(null);
+  const bgFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // ---- API / model draft
   const [provider, setProvider] = useState(config.provider || 'deepseek');
@@ -231,6 +285,45 @@ export function SettingsModal(props: SettingsModalProps) {
   const [autoSpeak, setAutoSpeak] = useState(config.auto_speak);
   const [autoSend, setAutoSend] = useState(config.auto_send);
   const [autoStop, setAutoStop] = useState(config.auto_stop);
+
+  // ---- external agent & terminal draft (2.8.0)
+  const [agentEngine, setAgentEngine] = useState<AgentEngine>(config.agent_engine || '');
+  const [agentWorkspace, setAgentWorkspace] = useState(config.agent_workspace || '');
+  const [agentCommandCustom, setAgentCommandCustom] = useState(config.agent_command_custom || '');
+  const [agentTimeoutSec, setAgentTimeoutSec] = useState(config.agent_timeout_sec ?? 600);
+  const [terminalShell, setTerminalShell] = useState<TerminalShell>(config.terminal_shell || 'powershell');
+  const [terminalCwd, setTerminalCwd] = useState(config.terminal_cwd || '');
+  const [terminalAiEnabled, setTerminalAiEnabled] = useState(config.terminal_ai_enabled ?? true);
+  const [terminalTimeoutSec, setTerminalTimeoutSec] = useState(config.terminal_timeout_sec ?? 120);
+
+  // ---- speech routing draft (2.6.0)
+  const [ttsEngine, setTtsEngine] = useState<'breeze' | 'system' | 'api'>(config.tts_engine || 'breeze');
+  const [ttsSystemVoice, setTtsSystemVoice] = useState(config.tts_system_voice || '');
+  const [ttsApiBaseUrl, setTtsApiBaseUrl] = useState(config.tts_api_base_url || '');
+  const [ttsApiKeyInput, setTtsApiKeyInput] = useState('');
+  const [ttsApiKeyVisible, setTtsApiKeyVisible] = useState(false);
+  const [ttsApiModel, setTtsApiModel] = useState(config.tts_api_model || 'tts-1');
+  const [ttsApiVoice, setTtsApiVoice] = useState(config.tts_api_voice || 'alloy');
+  const [ttsApiFormat, setTtsApiFormat] = useState<'wav' | 'mp3'>(config.tts_api_format || 'wav');
+  const [clearTtsKey, setClearTtsKey] = useState(false);
+  const [sttEngine, setSttEngine] = useState<'local' | 'api'>(config.stt_engine || 'local');
+  const [sttApiBaseUrl, setSttApiBaseUrl] = useState(config.stt_api_base_url || '');
+  const [sttApiKeyInput, setSttApiKeyInput] = useState('');
+  const [sttApiKeyVisible, setSttApiKeyVisible] = useState(false);
+  const [sttApiModel, setSttApiModel] = useState(config.stt_api_model || 'whisper-1');
+  const [clearSttKey, setClearSttKey] = useState(false);
+  const [systemVoices, setSystemVoices] = useState<SystemVoice[]>([]);
+  const [systemVoicesState, setSystemVoicesState] = useState<{ loading: boolean; message?: string }>({ loading: false });
+  const [ttsApiTest, setTtsApiTest] = useState<{ status: 'idle' | 'testing' | 'ok' | 'fail'; message?: string }>({ status: 'idle' });
+  const [sttApiTest, setSttApiTest] = useState<{ status: 'idle' | 'testing' | 'ok' | 'fail'; message?: string }>({ status: 'idle' });
+  const [localModelsStatus, setLocalModelsStatus] = useState<LocalModelsStatus | null>(null);
+
+  // ---- API balance
+  const [balanceState, setBalanceState] = useState<{
+    status: 'idle' | 'loading' | 'ok' | 'fail';
+    data?: BalanceResponse;
+    message?: string;
+  }>({ status: 'idle' });
 
   // ---- persona & memory draft
   const [personaId, setPersonaId] = useState(config.persona_id || 'builtin_default');
@@ -289,6 +382,72 @@ export function SettingsModal(props: SettingsModalProps) {
     setLoadingPreviewId(null);
   }, []);
 
+  // Appearance draft: push live preview to the app while settings are open,
+  // and restore the saved appearance as soon as the modal is dismissed.
+  useEffect(() => {
+    onAppearancePreview?.({
+      appearance_bg_image: appBgImage,
+      appearance_bg_blur: appBgBlur,
+      appearance_bg_dim: appBgDim,
+      appearance_glass_mode: appGlassMode,
+      appearance_glass_strength: appGlassStrength,
+      appearance_accent: appAccent,
+      appearance_palette: appPalette,
+      appearance_tone: appTone,
+      appearance_ui_style: appUiStyle,
+    });
+  }, [
+    onAppearancePreview,
+    appBgImage,
+    appBgBlur,
+    appBgDim,
+    appGlassMode,
+    appGlassStrength,
+    appAccent,
+    appPalette,
+    appTone,
+    appUiStyle,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      onAppearancePreview?.(null);
+    };
+  }, [onAppearancePreview]);
+
+  const handleBgFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    setAppearanceBusy(true);
+    setAppearanceError(null);
+    try {
+      const dataUrl = await imageFileToAppearanceDataUrl(file);
+      setAppBgImage(dataUrl);
+      onShowToast('背景图片已载入，正在实时预览；点击「保存设置」生效');
+    } catch (err) {
+      const msg = (err as Error)?.message || '背景图片处理失败，请换一张图片重试。';
+      setAppearanceError(msg);
+      onShowToast(msg, 'error');
+    } finally {
+      setAppearanceBusy(false);
+    }
+  };
+
+  const resetAppearanceDraft = () => {
+    setAppBgImage(DEFAULT_APPEARANCE.appearance_bg_image);
+    setAppBgBlur(DEFAULT_APPEARANCE.appearance_bg_blur);
+    setAppBgDim(DEFAULT_APPEARANCE.appearance_bg_dim);
+    setAppGlassMode(DEFAULT_APPEARANCE.appearance_glass_mode);
+    setAppGlassStrength(DEFAULT_APPEARANCE.appearance_glass_strength);
+    setAppAccent(DEFAULT_APPEARANCE.appearance_accent);
+    setAppPalette(DEFAULT_APPEARANCE.appearance_palette);
+    setAppTone(DEFAULT_APPEARANCE.appearance_tone);
+    setAppUiStyle(DEFAULT_APPEARANCE.appearance_ui_style);
+    setAppearanceError(null);
+    onShowToast('已恢复默认外观预览，点击「保存设置」生效');
+  };
+
   // Reset the draft whenever the modal opens.
   useEffect(() => {
     if (!open) return;
@@ -325,6 +484,34 @@ export function SettingsModal(props: SettingsModalProps) {
     setAutoSpeak(config.auto_speak);
     setAutoSend(config.auto_send);
     setAutoStop(config.auto_stop);
+    setAgentEngine(config.agent_engine || '');
+    setAgentWorkspace(config.agent_workspace || '');
+    setAgentCommandCustom(config.agent_command_custom || '');
+    setAgentTimeoutSec(config.agent_timeout_sec ?? 600);
+    setTerminalShell(config.terminal_shell || 'powershell');
+    setTerminalCwd(config.terminal_cwd || '');
+    setTerminalAiEnabled(config.terminal_ai_enabled ?? true);
+    setTerminalTimeoutSec(config.terminal_timeout_sec ?? 120);
+    setTtsEngine(config.tts_engine || 'breeze');
+    setTtsSystemVoice(config.tts_system_voice || '');
+    setTtsApiBaseUrl(config.tts_api_base_url || '');
+    setTtsApiKeyInput('');
+    setTtsApiKeyVisible(false);
+    setTtsApiModel(config.tts_api_model || 'tts-1');
+    setTtsApiVoice(config.tts_api_voice || 'alloy');
+    setTtsApiFormat(config.tts_api_format || 'wav');
+    setClearTtsKey(false);
+    setSttEngine(config.stt_engine || 'local');
+    setSttApiBaseUrl(config.stt_api_base_url || '');
+    setSttApiKeyInput('');
+    setSttApiKeyVisible(false);
+    setSttApiModel(config.stt_api_model || 'whisper-1');
+    setClearSttKey(false);
+    setSystemVoices([]);
+    setSystemVoicesState({ loading: false });
+    setTtsApiTest({ status: 'idle' });
+    setSttApiTest({ status: 'idle' });
+    setBalanceState({ status: 'idle' });
     setPersonaId(config.persona_id || 'builtin_default');
     setMemoryEnabled(config.memory_enabled ?? true);
     setMemoryAutoCapture(config.memory_auto_capture ?? true);
@@ -390,6 +577,52 @@ export function SettingsModal(props: SettingsModalProps) {
     };
   }, []);
 
+  // Auto-query saved balance once when the API tab opens (if a key is saved).
+  useEffect(() => {
+    if (!open || tab !== 'api' || !config.has_api_key) return;
+    let cancelled = false;
+    setBalanceState({ status: 'loading' });
+    backend
+      .getBalance()
+      .then((res) => {
+        if (cancelled) return;
+        setBalanceState({
+          status: res.ok ? 'ok' : 'fail',
+          data: res,
+          message: res.message || (res.ok ? '余额已更新' : '查询余额失败'),
+        });
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setBalanceState({ status: 'fail', message: (e as Error)?.message || '查询余额失败，请稍后重试。' });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tab, config.has_api_key]);
+
+  // Load installed Windows voices lazily when lightweight TTS is selected.
+  useEffect(() => {
+    if (!open || tab !== 'voice' || ttsEngine !== 'system') return;
+    if (systemVoices.length > 0) return;
+    let cancelled = false;
+    setSystemVoicesState({ loading: true });
+    backend
+      .systemVoices()
+      .then((res) => {
+        if (cancelled) return;
+        setSystemVoices(Array.isArray(res.voices) ? res.voices : []);
+        setSystemVoicesState({ loading: false, message: res.ok ? res.message : res.message || '读取系统语音失败' });
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setSystemVoicesState({ loading: false, message: (e as Error)?.message || '读取系统语音失败' });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tab, ttsEngine, systemVoices.length]);
+
   if (!open) return null;
 
   const activePreset = findPreset({ model, thinking, reasoning_effort: reasoningEffort }, presets);
@@ -445,8 +678,24 @@ export function SettingsModal(props: SettingsModalProps) {
       thinking,
       reasoning_effort: reasoningEffort,
       temperature,
+      voice_id: voiceId,
+      voice_speed: voiceSpeed,
+      voice_instruction: voiceInstruction.trim(),
+      voice_style: voiceStyle,
+      asr_language: asrLanguage,
+      tts_engine: ttsEngine,
+      tts_system_voice: ttsSystemVoice.trim(),
+      tts_api_base_url: ttsApiBaseUrl.trim(),
+      tts_api_model: ttsApiModel.trim(),
+      tts_api_voice: ttsApiVoice.trim(),
+      tts_api_format: ttsApiFormat,
+      stt_engine: sttEngine,
+      stt_api_base_url: sttApiBaseUrl.trim(),
+      stt_api_model: sttApiModel.trim(),
     };
     if (apiKeyInput.trim()) payload.api_key = apiKeyInput.trim();
+    if (ttsApiKeyInput.trim()) payload.tts_api_key = ttsApiKeyInput.trim();
+    if (sttApiKeyInput.trim()) payload.stt_api_key = sttApiKeyInput.trim();
     return payload;
   };
 
@@ -492,6 +741,27 @@ export function SettingsModal(props: SettingsModalProps) {
     if (!Number.isFinite(voiceSpeed) || voiceSpeed < 0.6 || voiceSpeed > 1.8) return '语速需要在 0.6 到 1.8 之间。';
     if (voiceInstruction.length > 600) return '自定义音色描述不能超过 600 个字符。';
     if (systemPrompt.length > 4000) return '系统提示词不能超过 4000 个字符。';
+    if (ttsApiBaseUrl.trim() && !/^https?:\/\//i.test(ttsApiBaseUrl.trim())) {
+      return '文本转语音 API 地址需以 http:// 或 https:// 开头，或留空复用对话 API。';
+    }
+    if (ttsEngine === 'api') {
+      if (!ttsApiModel.trim()) return '请填写文本转语音 API 的模型名称（如 tts-1）。';
+      if (!ttsApiVoice.trim()) return '请填写文本转语音 API 的音色名称（如 alloy）。';
+    }
+    if (sttApiBaseUrl.trim() && !/^https?:\/\//i.test(sttApiBaseUrl.trim())) {
+      return '语音识别 API 地址需以 http:// 或 https:// 开头，或留空复用对话 API。';
+    }
+    if (sttEngine === 'api' && !sttApiModel.trim()) return '请填写语音识别 API 的模型名称（如 whisper-1）。';
+    if (agentEngine === 'custom' && !agentCommandCustom.trim()) return '请填写自定义 Agent 的命令模板。';
+    if (agentCommandCustom.trim().length > 1000) return '自定义 Agent 命令模板不能超过 1000 个字符。';
+    if (agentWorkspace.trim().length > 500) return 'Agent 工作目录不能超过 500 个字符。';
+    if (!Number.isFinite(agentTimeoutSec) || agentTimeoutSec < 15 || agentTimeoutSec > 7200) {
+      return '外部 Agent 超时需要在 15 到 7200 秒之间。';
+    }
+    if (terminalCwd.trim().length > 500) return '终端启动目录不能超过 500 个字符。';
+    if (!Number.isFinite(terminalTimeoutSec) || terminalTimeoutSec < 5 || terminalTimeoutSec > 1800) {
+      return '终端命令超时需要在 5 到 1800 秒之间。';
+    }
     return null;
   };
 
@@ -526,13 +796,49 @@ export function SettingsModal(props: SettingsModalProps) {
         persona_id: personaId,
         memory_enabled: memoryEnabled,
         memory_auto_capture: memoryAutoCapture,
+        tts_engine: ttsEngine,
+        tts_system_voice: ttsSystemVoice.trim(),
+        tts_api_base_url: ttsApiBaseUrl.trim(),
+        tts_api_model: ttsApiModel.trim(),
+        tts_api_voice: ttsApiVoice.trim(),
+        tts_api_format: ttsApiFormat,
+        stt_engine: sttEngine,
+        stt_api_base_url: sttApiBaseUrl.trim(),
+        stt_api_model: sttApiModel.trim(),
+        appearance_bg_image: appBgImage,
+        appearance_bg_blur: appBgBlur,
+        appearance_bg_dim: appBgDim,
+        appearance_glass_mode: appGlassMode,
+        appearance_glass_strength: appGlassStrength,
+        appearance_accent: appAccent,
+        appearance_palette: appPalette,
+        appearance_tone: appTone,
+        appearance_ui_style: appUiStyle,
+        agent_engine: agentEngine,
+        agent_workspace: agentWorkspace.trim(),
+        agent_command_custom: agentCommandCustom.trim(),
+        agent_timeout_sec: Math.round(agentTimeoutSec),
+        terminal_shell: terminalShell,
+        terminal_cwd: terminalCwd.trim(),
+        terminal_ai_enabled: terminalAiEnabled,
+        terminal_timeout_sec: Math.round(terminalTimeoutSec),
       };
       if (apiKeyInput.trim()) patch.api_key = apiKeyInput.trim();
+      if (ttsApiKeyInput.trim()) patch.tts_api_key = ttsApiKeyInput.trim();
+      else if (clearTtsKey) patch.clear_tts_api_key = true;
+      if (sttApiKeyInput.trim()) patch.stt_api_key = sttApiKeyInput.trim();
+      else if (clearSttKey) patch.clear_stt_api_key = true;
       const resp = await backend.updateConfig(patch);
       onSaved(resp);
       setApiKeyInput('');
       setApiKeyVisible(false);
       setConfirmClearKey(false);
+      setTtsApiKeyInput('');
+      setSttApiKeyInput('');
+      setClearTtsKey(false);
+      setClearSttKey(false);
+      setBalanceState({ status: 'idle' });
+      void handleQueryBalance(false);
       onShowToast('设置已保存');
     } catch (e) {
       setFormError((e as Error)?.message || '保存失败，请稍后重试。');
@@ -601,7 +907,61 @@ export function SettingsModal(props: SettingsModalProps) {
     }
   };
 
+  const handleQueryBalance = async (useDraft = true) => {
+    setBalanceState({ status: 'loading' });
+    try {
+      const res = useDraft ? await backend.queryBalance(buildDraftPayload()) : await backend.getBalance();
+      setBalanceState({
+        status: res.ok ? 'ok' : 'fail',
+        data: res,
+        message: res.message || (res.ok ? '余额已更新' : '查询余额失败'),
+      });
+    } catch (e) {
+      setBalanceState({ status: 'fail', message: (e as Error)?.message || '查询余额失败，请稍后重试。' });
+    }
+  };
+
+  const handleLoadSystemVoices = async () => {
+    setSystemVoicesState({ loading: true });
+    try {
+      const res = await backend.systemVoices();
+      setSystemVoices(Array.isArray(res.voices) ? res.voices : []);
+      setSystemVoicesState({ loading: false, message: res.ok ? res.message : res.message || '读取系统语音失败' });
+    } catch (e) {
+      setSystemVoicesState({ loading: false, message: (e as Error)?.message || '读取系统语音失败' });
+    }
+  };
+
+  const handleTestTtsApi = async () => {
+    setTtsApiTest({ status: 'testing' });
+    try {
+      const res = await backend.testTtsApi(buildDraftPayload());
+      setTtsApiTest({ status: res.ok ? 'ok' : 'fail', message: res.message || (res.ok ? '连接成功' : '连接失败') });
+    } catch (e) {
+      setTtsApiTest({ status: 'fail', message: (e as Error)?.message || '测试失败，请稍后重试。' });
+    }
+  };
+
+  const handleTestSttApi = async () => {
+    setSttApiTest({ status: 'testing' });
+    try {
+      const res = await backend.testSttApi(buildDraftPayload());
+      setSttApiTest({ status: res.ok ? 'ok' : 'fail', message: res.message || (res.ok ? '连接成功' : '连接失败') });
+    } catch (e) {
+      setSttApiTest({ status: 'fail', message: (e as Error)?.message || '测试失败，请稍后重试。' });
+    }
+  };
+
   const CUSTOM_PREVIEW_ID = '__custom__';
+  const ENGINE_PREVIEW_ID = '__speech_engine__';
+
+  const handleEnginePreview = () => {
+    const text =
+      ttsEngine === 'system'
+        ? '你好，我是 Windows 系统语音，这是一段轻量本地朗读测试。'
+        : '你好，这是一段 API 语音合成试听。';
+    void handlePreview(ENGINE_PREVIEW_ID, text, voiceId, undefined, voiceStyle, true);
+  };
 
   const handlePreview = async (
     key: string,
@@ -609,6 +969,7 @@ export function SettingsModal(props: SettingsModalProps) {
     voiceIdForPreview: string,
     instruction?: string,
     styleOverride?: string,
+    draftMode = false,
   ) => {
     if (previewingId === key) {
       stopPreview();
@@ -618,7 +979,14 @@ export function SettingsModal(props: SettingsModalProps) {
     const token = previewTokenRef.current;
     setLoadingPreviewId(key);
     try {
-      const wav = await backend.ttsPreview(text, voiceIdForPreview, voiceSpeed, instruction, styleOverride ?? voiceStyle);
+      const wav = await backend.ttsPreview(
+        text,
+        voiceIdForPreview,
+        voiceSpeed,
+        instruction,
+        styleOverride ?? voiceStyle,
+        draftMode ? buildDraftPayload() : undefined,
+      );
       if (token !== previewTokenRef.current) return;
       const ctx = getAudioContext();
       if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
@@ -991,8 +1359,14 @@ export function SettingsModal(props: SettingsModalProps) {
   const customPersonaCount = personaStats?.custom ?? personaList.filter((p) => !p.builtin).length;
 
   const changeTab = (next: SettingsTab) => {
+    if (next === tab) return;
+    const order: SettingsTab[] = ['api', 'persona', 'voice', 'agent', 'general'];
+    const direction = order.indexOf(next) >= order.indexOf(tab) ? 'forward' : 'back';
     stopPreview();
-    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    if (bodyRef.current) {
+      bodyRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    setTabMotion(direction);
     setTab(next);
     setFormError(null);
   };
@@ -1000,7 +1374,7 @@ export function SettingsModal(props: SettingsModalProps) {
   const engineErrorList = Object.entries(engineErrors || {});
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && handleClose()}>
+    <div className="modal-overlay settings-overlay" onMouseDown={(e) => e.target === e.currentTarget && handleClose()}>
       <div className="modal-card settings-modal" role="dialog" aria-modal="true" aria-label="设置">
         <div className="settings-head">
           <h2>设置</h2>
@@ -1022,6 +1396,10 @@ export function SettingsModal(props: SettingsModalProps) {
             <Volume2 size={15} strokeWidth={1.8} />
             语音
           </button>
+          <button type="button" role="tab" aria-selected={tab === 'agent'} className={`settings-tab ${tab === 'agent' ? 'active' : ''}`} data-testid="settings-tab-agent" onClick={() => changeTab('agent')}>
+            <Bot size={15} strokeWidth={1.8} />
+            Agent 与终端
+          </button>
           <button type="button" role="tab" aria-selected={tab === 'general'} className={`settings-tab ${tab === 'general' ? 'active' : ''}`} onClick={() => changeTab('general')}>
             <SlidersHorizontal size={15} strokeWidth={1.8} />
             通用
@@ -1029,6 +1407,7 @@ export function SettingsModal(props: SettingsModalProps) {
         </div>
 
         <div className="settings-body" ref={bodyRef}>
+          <div key={tab} className={`settings-pane settings-pane-${tabMotion}`}>
           {tab === 'api' && (
             <>
               <section className="settings-section">
@@ -1188,6 +1567,117 @@ export function SettingsModal(props: SettingsModalProps) {
                     )}
                   </div>
                 )}
+              </section>
+
+              <section className="settings-section balance-section" data-testid="balance-section">
+                <div className="section-title-row">
+                  <div className="section-title">
+                    <Wallet size={15} strokeWidth={1.8} />
+                    API 余额
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-small btn-ghost"
+                    data-testid="balance-refresh"
+                    onClick={() => void handleQueryBalance(true)}
+                    disabled={balanceState.status === 'loading'}
+                  >
+                    {balanceState.status === 'loading' ? (
+                      <Loader2 size={13} className="spin" />
+                    ) : (
+                      <RefreshCw size={13} strokeWidth={1.9} />
+                    )}
+                    查询余额
+                  </button>
+                </div>
+                {balanceState.status === 'idle' && (
+                  <p className="field-hint">
+                    查询当前 API 账户还剩多少钱。支持 DeepSeek 官方、OpenRouter、Moonshot、硅基流动及常见 OpenAI 兼容余额接口，其余服务商会给出明确提示。
+                  </p>
+                )}
+                {balanceState.status === 'loading' && !balanceState.data && (
+                  <div className="balance-loading">
+                    <Loader2 size={14} className="spin" />
+                    <span>正在向服务商查询账户余额…</span>
+                  </div>
+                )}
+                {balanceState.data && (
+                  <div
+                    className={`balance-card ${balanceState.data.ok ? '' : 'is-fail'}`}
+                    data-testid="balance-card"
+                  >
+                    {balanceState.data.ok ? (
+                      <>
+                        <div className="balance-main">
+                          <div className="balance-main-left">
+                            <span className="balance-label">可用余额 · {balanceState.data.provider || currentProvider.name}</span>
+                            <strong className="balance-amount" data-testid="balance-amount">
+                              {formatMoney(balanceState.data.total_balance, balanceState.data.currency || 'CNY')}
+                            </strong>
+                          </div>
+                          <span
+                            className={`balance-badge ${
+                              balanceState.data.is_available === false ? 'is-low' : 'is-ok'
+                            }`}
+                          >
+                            {balanceState.data.is_available === false
+                              ? '余额不足'
+                              : balanceState.data.is_available === true
+                                ? '账户可用'
+                                : '已查询'}
+                          </span>
+                        </div>
+                        <div className="balance-details">
+                          {balanceState.data.granted_balance !== null &&
+                            balanceState.data.granted_balance !== undefined && (
+                              <span>赠送余额 {formatMoney(balanceState.data.granted_balance, balanceState.data.currency || 'CNY')}</span>
+                            )}
+                          {balanceState.data.topped_up_balance !== null &&
+                            balanceState.data.topped_up_balance !== undefined && (
+                              <span>充值余额 {formatMoney(balanceState.data.topped_up_balance, balanceState.data.currency || 'CNY')}</span>
+                            )}
+                          {balanceState.data.detail && <span>{balanceState.data.detail}</span>}
+                          {balanceState.data.checked_at && (
+                            <span>
+                              更新于{' '}
+                              {new Date(balanceState.data.checked_at * 1000).toLocaleTimeString('zh-CN', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          )}
+                        </div>
+                        {(balanceState.data.balances?.length || 0) > 1 && (
+                          <div className="balance-extra">
+                            {balanceState.data.balances
+                              ?.filter((b) => b.currency !== balanceState.data?.currency)
+                              .map((b) => (
+                                <span key={b.currency}>
+                                  {b.currency} {formatMoney(b.total_balance, b.currency)}
+                                </span>
+                              ))}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="balance-error">
+                        <AlertCircle size={15} strokeWidth={1.9} />
+                        <span>{balanceState.data.message || balanceState.message || '查询余额失败'}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {balanceState.status === 'fail' && !balanceState.data && (
+                  <div className="balance-card is-fail" data-testid="balance-card">
+                    <div className="balance-error">
+                      <AlertCircle size={15} strokeWidth={1.9} />
+                      <span>{balanceState.message || '查询余额失败'}</span>
+                    </div>
+                  </div>
+                )}
+                <p className="field-hint">
+                  点击「查询余额」会按上方当前填写的服务商、地址与 Key 查询（不会自动保存）；页面打开时也会静默刷新一次已保存配置的余额。
+                </p>
               </section>
 
               <section className="settings-section">
@@ -1977,24 +2467,136 @@ export function SettingsModal(props: SettingsModalProps) {
 
           {tab === 'voice' && (
             <>
-              <section className="settings-section">
-                <div className="section-title">本地语音引擎</div>
-                <div className="engine-grid">
-                  <div className="engine-card">
-                    <div className="engine-card-top">
-                      <strong>语音识别 · SenseVoice</strong>
-                      <span className="engine-badge">离线</span>
-                    </div>
-                    <span>中文、英文、日语、韩语、粤语，自动添加标点与数字规整。</span>
-                  </div>
-                  <div className="engine-card">
-                    <div className="engine-card-top">
-                      <strong>语音合成 · Breeze TTS 2</strong>
-                      <span className="engine-badge">离线</span>
-                    </div>
-                    <span>BreezeBlue 3B 双语模型，支持自然语言音色设计，边生成边流式播放。</span>
+              <LocalModelsCard
+                onShowToast={onShowToast}
+                onStatus={setLocalModelsStatus}
+                onDeployed={async () => {
+                  try {
+                    const resp = await refreshConfig();
+                    setTtsEngine(resp.config.tts_engine || 'breeze');
+                    setSttEngine(resp.config.stt_engine || 'local');
+                  } catch {
+                    // Status polling / health will catch up on the next refresh.
+                  }
+                }}
+              />
+              <section className="settings-section speech-routing-section" data-testid="speech-engine-section">
+                <div className="section-title-row">
+                  <div className="section-title">语音引擎</div>
+                  <button
+                    type="button"
+                    className="btn btn-small btn-ghost"
+                    data-testid="lightweight-preset-btn"
+                    onClick={() => {
+                      stopPreview();
+                      const localAsrMissing = localModelsStatus ? !localModelsStatus.installed.asr : !!backendInfo?.liteMode;
+                      setTtsEngine('system');
+                      setTtsSystemVoice('');
+                      setSttEngine(localAsrMissing ? 'api' : 'local');
+                      setTtsApiTest({ status: 'idle' });
+                      setSttApiTest({ status: 'idle' });
+                    }}
+                  >
+                    <Laptop size={13} strokeWidth={1.9} />
+                    轻薄本轻量配置
+                  </button>
+                </div>
+                <p className="field-hint">
+                  按设备自由组合：Breeze TTS 2 音质最好但吃配置；轻薄本推荐「Windows 系统语音」，不启动 3.4GB Breeze 模型，内存与显存占用极低；也可以把语音合成、语音识别全部对接外部 API。切换后点击「保存设置」生效。
+                </p>
+                {backendInfo?.liteMode && localModelsStatus && !localModelsStatus.installed.all && (
+                  <p className="field-hint" data-testid="lite-speech-hint">
+                    当前为轻量版且本地模型尚未安装：建议先用「Windows 系统语音 + API 语音识别」，或在上方「本地模型」一键下载部署 Breeze TTS 2 / SenseVoice 后再切换到本地引擎。
+                  </p>
+                )}
+
+                <div className="field">
+                  <label>语音合成（TTS）</label>
+                  <div className="engine-choice-grid" role="radiogroup" aria-label="语音合成引擎">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={ttsEngine === 'breeze'}
+                      data-testid="tts-engine-breeze"
+                      className={`engine-choice ${ttsEngine === 'breeze' ? 'active' : ''}`}
+                      onClick={() => setTtsEngine('breeze')}
+                    >
+                      <span className="engine-choice-head">
+                        <Sparkles size={15} strokeWidth={1.8} />
+                        <strong>Breeze TTS 2</strong>
+                        <span className="engine-choice-badge">本地高质</span>
+                      </span>
+                      <span className="engine-choice-desc">BreezeBlue 3B 双语模型，支持自然语言音色设计、声音风格与参考音频克隆；需要较强显卡/CPU。</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={ttsEngine === 'system'}
+                      data-testid="tts-engine-system"
+                      className={`engine-choice ${ttsEngine === 'system' ? 'active' : ''}`}
+                      onClick={() => setTtsEngine('system')}
+                    >
+                      <span className="engine-choice-head">
+                        <Laptop size={15} strokeWidth={1.8} />
+                        <strong>Windows 系统语音</strong>
+                        <span className="engine-choice-badge engine-choice-badge-light">轻量本地</span>
+                      </span>
+                      <span className="engine-choice-desc">调用系统内置语音合成，几乎不占资源，轻薄本也能流畅运行；支持选择系统音色与语速。</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={ttsEngine === 'api'}
+                      data-testid="tts-engine-api"
+                      className={`engine-choice ${ttsEngine === 'api' ? 'active' : ''}`}
+                      onClick={() => setTtsEngine('api')}
+                    >
+                      <span className="engine-choice-head">
+                        <Cloud size={15} strokeWidth={1.8} />
+                        <strong>API 语音合成</strong>
+                        <span className="engine-choice-badge">任意设备</span>
+                      </span>
+                      <span className="engine-choice-desc">对接 OpenAI 兼容的 /audio/speech 接口，可单独配置或复用当前对话 API，不占本机算力。</span>
+                    </button>
                   </div>
                 </div>
+
+                <div className="field">
+                  <label>语音识别（ASR）</label>
+                  <div className="engine-choice-grid engine-choice-grid-2" role="radiogroup" aria-label="语音识别引擎">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={sttEngine === 'local'}
+                      data-testid="stt-engine-local"
+                      className={`engine-choice ${sttEngine === 'local' ? 'active' : ''}`}
+                      onClick={() => setSttEngine('local')}
+                    >
+                      <span className="engine-choice-head">
+                        <Laptop size={15} strokeWidth={1.8} />
+                        <strong>SenseVoice 本地</strong>
+                        <span className="engine-choice-badge">离线</span>
+                      </span>
+                      <span className="engine-choice-desc">中/英/日/韩/粤，自动标点；仅占用少量内存，不依赖网络和额度。</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={sttEngine === 'api'}
+                      data-testid="stt-engine-api"
+                      className={`engine-choice ${sttEngine === 'api' ? 'active' : ''}`}
+                      onClick={() => setSttEngine('api')}
+                    >
+                      <span className="engine-choice-head">
+                        <Cloud size={15} strokeWidth={1.8} />
+                        <strong>API 语音识别</strong>
+                        <span className="engine-choice-badge">云端</span>
+                      </span>
+                      <span className="engine-choice-desc">对接 OpenAI 兼容的 /audio/transcriptions 接口，完全跳过本地语音模型，适合极低配置设备。</span>
+                    </button>
+                  </div>
+                </div>
+
                 {engineErrorList.length > 0 && (
                   <div className="form-error">
                     {engineErrorList.map(([key, value]) => (
@@ -2011,7 +2613,11 @@ export function SettingsModal(props: SettingsModalProps) {
                 <div className="setting-row setting-row-plain">
                   <div className="setting-row-text">
                     <strong>语音识别语言</strong>
-                    <span>默认自动识别；指定语言可减少中英混杂时的误判。</span>
+                    <span>
+                      {sttEngine === 'api'
+                        ? '会作为 language 参数发送给识别 API（自动时由模型自行判断）；指定语言可减少中英混杂时的误判。'
+                        : '默认自动识别；指定语言可减少中英混杂时的误判。'}
+                    </span>
                   </div>
                   <select className="select" value={asrLanguage} onChange={(e) => setAsrLanguage(e.target.value)} aria-label="语音识别语言">
                     {LANGUAGES.map((code) => (
@@ -2023,6 +2629,128 @@ export function SettingsModal(props: SettingsModalProps) {
                 </div>
               </section>
 
+              {sttEngine === 'api' && (
+                <section className="settings-section speech-api-section" data-testid="stt-api-config">
+                  <div className="section-title-row">
+                    <div className="section-title">
+                      <Cloud size={15} strokeWidth={1.8} />
+                      语音识别 API
+                    </div>
+                    <span className="engine-badge">OpenAI 兼容 /audio/transcriptions</span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="set-stt-base">API 地址（Base URL）</label>
+                    <input
+                      id="set-stt-base"
+                      type="text"
+                      spellCheck={false}
+                      value={sttApiBaseUrl}
+                      onChange={(e) => {
+                        setSttApiBaseUrl(e.target.value);
+                        setSttApiTest({ status: 'idle' });
+                      }}
+                      placeholder="留空则复用上方对话 API 的地址与 Key，例如 https://api.openai.com/v1"
+                    />
+                    <p className="field-hint">填写 OpenAI 兼容根地址（通常以 /v1 结尾），会自动补全 /audio/transcriptions；单独填写其他地址时不会沿用对话 API 的 Key。</p>
+                  </div>
+                  <div className="field">
+                    <div className="field-label-row">
+                      <label htmlFor="set-stt-key">API Key</label>
+                      {config.has_stt_api_key && (
+                        <span className="key-status ok">已保存 {config.stt_api_key_hint}</span>
+                      )}
+                    </div>
+                    <div className="input-wrap">
+                      <input
+                        id="set-stt-key"
+                        type={sttApiKeyVisible ? 'text' : 'password'}
+                        value={sttApiKeyInput}
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(e) => {
+                          setSttApiKeyInput(e.target.value);
+                          setClearSttKey(false);
+                          setSttApiTest({ status: 'idle' });
+                        }}
+                        placeholder={
+                          clearSttKey
+                            ? '保存后将清除已保存的 Key'
+                            : config.has_stt_api_key
+                              ? '已保存，如需更换请输入新的 Key（留空保持不变）'
+                              : '与对话 API 相同时可留空'
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="input-icon-btn"
+                        title={sttApiKeyVisible ? '隐藏 API Key' : '显示 API Key'}
+                        aria-label={sttApiKeyVisible ? '隐藏 API Key' : '显示 API Key'}
+                        onClick={() => setSttApiKeyVisible((v) => !v)}
+                      >
+                        {sttApiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                    {config.has_stt_api_key && (
+                      <div className="key-clear-row">
+                        <button
+                          type="button"
+                          className="link-btn link-danger"
+                          onClick={() => {
+                            setClearSttKey((v) => !v);
+                            setSttApiKeyInput('');
+                          }}
+                        >
+                          <Trash2 size={13} strokeWidth={1.8} />
+                          {clearSttKey ? '取消清除' : '清除已保存的识别 API Key'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="set-stt-model">识别模型</label>
+                    <input
+                      id="set-stt-model"
+                      type="text"
+                      spellCheck={false}
+                      value={sttApiModel}
+                      onChange={(e) => {
+                        setSttApiModel(e.target.value);
+                        setSttApiTest({ status: 'idle' });
+                      }}
+                      placeholder="whisper-1"
+                    />
+                    <p className="field-hint">例如 whisper-1、whisper-large-v3、gpt-4o-mini-transcribe 或服务商提供的语音识别模型。</p>
+                  </div>
+                  <div className="test-row">
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      data-testid="test-stt-api-btn"
+                      onClick={() => void handleTestSttApi()}
+                      disabled={sttApiTest.status === 'testing'}
+                    >
+                      {sttApiTest.status === 'testing' ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} strokeWidth={1.8} />}
+                      测试语音识别 API
+                    </button>
+                    <span className="field-hint">用一段 0.15 秒静音测试接口地址、Key 与模型是否可用，不消耗对话额度。</span>
+                  </div>
+                  {sttApiTest.status === 'ok' && (
+                    <div className="test-result test-ok" data-testid="stt-api-test-result">
+                      <CheckCircle2 size={15} strokeWidth={1.9} />
+                      <span>{sttApiTest.message}</span>
+                    </div>
+                  )}
+                  {sttApiTest.status === 'fail' && (
+                    <div className="test-result test-fail" data-testid="stt-api-test-result">
+                      <AlertCircle size={15} strokeWidth={1.9} />
+                      <span>{sttApiTest.message}</span>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {ttsEngine === 'breeze' ? (
+                <>
               <section className="settings-section custom-voice-section">
                 <div className="section-title-row">
                   <div className="section-title">我的自定义音色</div>
@@ -2228,7 +2956,21 @@ export function SettingsModal(props: SettingsModalProps) {
                   </div>
                 </div>
               </section>
+                </>
+              ) : (
+                <div className="settings-section engine-mode-note" data-testid="custom-voice-breeze-only">
+                  <Laptop size={15} strokeWidth={1.8} />
+                  <span>
+                    {ttsEngine === 'system'
+                      ? '当前使用 Windows 系统语音（轻量本地）：不加载 Breeze TTS 2，也不支持参考音频克隆与声音风格。'
+                      : '当前使用 API 语音合成：音色由 API 模型与 voice 参数决定，参考音频克隆与 Breeze 声音风格暂不适用。'}
+                    切换到「Breeze TTS 2」后可使用已保存的自定义克隆音色。
+                  </span>
+                </div>
+              )}
 
+              {ttsEngine === 'breeze' && (
+                <>
               <section className="settings-section">
                 <div className="section-title-row">
                   <div className="section-title">朗读音色</div>
@@ -2382,6 +3124,270 @@ export function SettingsModal(props: SettingsModalProps) {
                   </p>
                 </div>
               </section>
+                </>
+              )}
+
+              {ttsEngine === 'system' && (
+                <section className="settings-section system-tts-section" data-testid="system-tts-config">
+                  <div className="section-title-row">
+                    <div className="section-title">
+                      <Laptop size={15} strokeWidth={1.8} />
+                      Windows 系统语音
+                    </div>
+                    <span className="engine-badge">轻量本地 · 超低占用</span>
+                  </div>
+                  <p className="field-hint">
+                    直接调用 Windows 内置语音合成（SAPI），不启动 Breeze TTS 2 大模型，几乎不占内存和显存，非常适合轻薄本；断网也能用。语速滑块与下方设置同样生效。
+                  </p>
+                  <div className="field">
+                    <div className="field-label-row">
+                      <label htmlFor="set-tts-system-voice">系统音色</label>
+                      <button
+                        type="button"
+                        className="link-btn"
+                        data-testid="system-voices-refresh"
+                        onClick={() => void handleLoadSystemVoices()}
+                        disabled={systemVoicesState.loading}
+                      >
+                        {systemVoicesState.loading ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} strokeWidth={1.9} />}
+                        刷新系统音色
+                      </button>
+                    </div>
+                    {systemVoicesState.loading ? (
+                      <div className="balance-loading">
+                        <Loader2 size={14} className="spin" />
+                        <span>正在读取 Windows 已安装的语音包…</span>
+                      </div>
+                    ) : (
+                      <select
+                        id="set-tts-system-voice"
+                        className="select select-full"
+                        data-testid="tts-system-voice"
+                        value={ttsSystemVoice}
+                        onChange={(e) => setTtsSystemVoice(e.target.value)}
+                      >
+                        <option value="">
+                          自动选择（优先中文语音{config.tts_system_voice ? `，当前保存：${config.tts_system_voice}` : ''}）
+                        </option>
+                        {systemVoices.map((v) => (
+                          <option key={v.name} value={v.name}>
+                            {v.name} · {v.culture}
+                            {v.gender ? ` · ${v.gender}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {systemVoices.length === 0 && !systemVoicesState.loading && (
+                      <p className="field-hint">
+                        {systemVoicesState.message || '未读取到系统音色。中文 Windows 通常自带 Microsoft Huihui（zh-CN），可在「设置 → 时间和语言 → 语音」中安装更多语音包。'}
+                      </p>
+                    )}
+                    {systemVoices.length > 0 && (
+                      <p className="field-hint">
+                        共 {systemVoices.length} 个系统音色，优先选择中文（zh-CN）；英文音色读中文会不自然。
+                      </p>
+                    )}
+                  </div>
+                  <div className="test-row">
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      data-testid="tts-engine-preview"
+                      onClick={() => handleEnginePreview()}
+                      disabled={loadingPreviewId === ENGINE_PREVIEW_ID}
+                    >
+                      {loadingPreviewId === ENGINE_PREVIEW_ID ? (
+                        <Loader2 size={15} className="spin" />
+                      ) : previewingId === ENGINE_PREVIEW_ID ? (
+                        <Square size={14} strokeWidth={1.9} />
+                      ) : (
+                        <Play size={15} strokeWidth={1.9} />
+                      )}
+                      {loadingPreviewId === ENGINE_PREVIEW_ID
+                        ? '合成中…'
+                        : previewingId === ENGINE_PREVIEW_ID
+                          ? '停止试听'
+                          : '试听当前系统音色'}
+                    </button>
+                    <span className="field-hint">按当前选择与语速即时试听，无需先保存。</span>
+                  </div>
+                </section>
+              )}
+
+              {ttsEngine === 'api' && (
+                <section className="settings-section speech-api-section" data-testid="tts-api-config">
+                  <div className="section-title-row">
+                    <div className="section-title">
+                      <Cloud size={15} strokeWidth={1.8} />
+                      API 语音合成
+                    </div>
+                    <span className="engine-badge">OpenAI 兼容 /audio/speech</span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="set-tts-base">API 地址（Base URL）</label>
+                    <input
+                      id="set-tts-base"
+                      type="text"
+                      spellCheck={false}
+                      value={ttsApiBaseUrl}
+                      onChange={(e) => {
+                        setTtsApiBaseUrl(e.target.value);
+                        setTtsApiTest({ status: 'idle' });
+                      }}
+                      placeholder="留空则复用上方对话 API 的地址与 Key，例如 https://api.openai.com/v1"
+                    />
+                    <p className="field-hint">
+                      填写 OpenAI 兼容根地址（通常以 /v1 结尾），会自动补全 /audio/speech；单独填写其他地址时不会沿用对话 API 的 Key。对话使用 Anthropic 原生协议时需单独配置。
+                    </p>
+                  </div>
+                  <div className="field">
+                    <div className="field-label-row">
+                      <label htmlFor="set-tts-key">API Key</label>
+                      {config.has_tts_api_key && (
+                        <span className="key-status ok">已保存 {config.tts_api_key_hint}</span>
+                      )}
+                    </div>
+                    <div className="input-wrap">
+                      <input
+                        id="set-tts-key"
+                        type={ttsApiKeyVisible ? 'text' : 'password'}
+                        value={ttsApiKeyInput}
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(e) => {
+                          setTtsApiKeyInput(e.target.value);
+                          setClearTtsKey(false);
+                          setTtsApiTest({ status: 'idle' });
+                        }}
+                        placeholder={
+                          clearTtsKey
+                            ? '保存后将清除已保存的 Key'
+                            : config.has_tts_api_key
+                              ? '已保存，如需更换请输入新的 Key（留空保持不变）'
+                              : '与对话 API 相同时可留空'
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="input-icon-btn"
+                        title={ttsApiKeyVisible ? '隐藏 API Key' : '显示 API Key'}
+                        aria-label={ttsApiKeyVisible ? '隐藏 API Key' : '显示 API Key'}
+                        onClick={() => setTtsApiKeyVisible((v) => !v)}
+                      >
+                        {ttsApiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                    {config.has_tts_api_key && (
+                      <div className="key-clear-row">
+                        <button
+                          type="button"
+                          className="link-btn link-danger"
+                          onClick={() => {
+                            setClearTtsKey((v) => !v);
+                            setTtsApiKeyInput('');
+                          }}
+                        >
+                          <Trash2 size={13} strokeWidth={1.8} />
+                          {clearTtsKey ? '取消清除' : '清除已保存的合成 API Key'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="field-row">
+                    <div className="field">
+                      <label htmlFor="set-tts-model">合成模型</label>
+                      <input
+                        id="set-tts-model"
+                        type="text"
+                        spellCheck={false}
+                        value={ttsApiModel}
+                        onChange={(e) => {
+                          setTtsApiModel(e.target.value);
+                          setTtsApiTest({ status: 'idle' });
+                        }}
+                        placeholder="tts-1"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="set-tts-voice">音色（voice）</label>
+                      <input
+                        id="set-tts-voice"
+                        type="text"
+                        spellCheck={false}
+                        value={ttsApiVoice}
+                        onChange={(e) => {
+                          setTtsApiVoice(e.target.value);
+                          setTtsApiTest({ status: 'idle' });
+                        }}
+                        placeholder="alloy"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="set-tts-format">返回格式</label>
+                      <select
+                        id="set-tts-format"
+                        className="select select-full"
+                        value={ttsApiFormat}
+                        onChange={(e) => {
+                          setTtsApiFormat(e.target.value === 'mp3' ? 'mp3' : 'wav');
+                          setTtsApiTest({ status: 'idle' });
+                        }}
+                      >
+                        <option value="wav">wav（推荐）</option>
+                        <option value="mp3">mp3</option>
+                      </select>
+                    </div>
+                  </div>
+                  <p className="field-hint">
+                    常见模型如 tts-1、tts-1-hd、gpt-4o-mini-tts；常见音色如 alloy、nova、shimmer、echo、onyx、sage。服务商不支持时可在音色框填写其专属音色名。
+                  </p>
+                  <div className="test-row">
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      data-testid="tts-engine-preview"
+                      onClick={() => handleEnginePreview()}
+                      disabled={loadingPreviewId === ENGINE_PREVIEW_ID}
+                    >
+                      {loadingPreviewId === ENGINE_PREVIEW_ID ? (
+                        <Loader2 size={15} className="spin" />
+                      ) : previewingId === ENGINE_PREVIEW_ID ? (
+                        <Square size={14} strokeWidth={1.9} />
+                      ) : (
+                        <Play size={15} strokeWidth={1.9} />
+                      )}
+                      {loadingPreviewId === ENGINE_PREVIEW_ID
+                        ? '合成中…'
+                        : previewingId === ENGINE_PREVIEW_ID
+                          ? '停止试听'
+                          : '试听 API 语音'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      data-testid="test-tts-api-btn"
+                      onClick={() => void handleTestTtsApi()}
+                      disabled={ttsApiTest.status === 'testing'}
+                    >
+                      {ttsApiTest.status === 'testing' ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} strokeWidth={1.8} />}
+                      测试连接
+                    </button>
+                    <span className="field-hint">试听与测试均使用当前表单填写内容，不需要先保存。</span>
+                  </div>
+                  {ttsApiTest.status === 'ok' && (
+                    <div className="test-result test-ok" data-testid="tts-api-test-result">
+                      <CheckCircle2 size={15} strokeWidth={1.9} />
+                      <span>{ttsApiTest.message}</span>
+                    </div>
+                  )}
+                  {ttsApiTest.status === 'fail' && (
+                    <div className="test-result test-fail" data-testid="tts-api-test-result">
+                      <AlertCircle size={15} strokeWidth={1.9} />
+                      <span>{ttsApiTest.message}</span>
+                    </div>
+                  )}
+                </section>
+              )}
 
               <section className="settings-section">
                 <div className="field">
@@ -2455,25 +3461,325 @@ export function SettingsModal(props: SettingsModalProps) {
             </>
           )}
 
+          {tab === 'agent' && (
+            <AgentTerminalSettings
+              config={config}
+              engine={agentEngine}
+              onEngineChange={setAgentEngine}
+              workspace={agentWorkspace}
+              onWorkspaceChange={setAgentWorkspace}
+              customCommand={agentCommandCustom}
+              onCustomCommandChange={setAgentCommandCustom}
+              agentTimeout={agentTimeoutSec}
+              onAgentTimeoutChange={setAgentTimeoutSec}
+              terminalShell={terminalShell}
+              onTerminalShellChange={setTerminalShell}
+              terminalCwd={terminalCwd}
+              onTerminalCwdChange={setTerminalCwd}
+              terminalAiEnabled={terminalAiEnabled}
+              onTerminalAiEnabledChange={setTerminalAiEnabled}
+              terminalTimeout={terminalTimeoutSec}
+              onTerminalTimeoutChange={setTerminalTimeoutSec}
+              onShowToast={onShowToast}
+            />
+          )}
           {tab === 'general' && (
             <>
-              <section className="settings-section">
-                <div className="section-title">外观</div>
-                <div className="setting-row setting-row-plain">
-                  <div className="setting-row-text">
-                    <strong>主题</strong>
-                    <span>黑白极简风格，默认使用浅色主题。</span>
+              <section className="settings-section appearance-section">
+                <div className="section-title">外观定制</div>
+
+                <div className="appearance-block appearance-block-tight">
+                  <div className="appearance-label-row">
+                    <div className="appearance-block-head">
+                      <strong>主题</strong>
+                      <span>浅色通透或深色沉浸，可与下方任意风格、配色叠加。</span>
+                    </div>
+                    <div className="segmented segmented-compact">
+                      <button type="button" className={`segment ${theme === 'light' ? 'active' : ''}`} onClick={() => onThemeChange('light')}>
+                        <Sun size={14} strokeWidth={1.8} />
+                        浅色
+                      </button>
+                      <button type="button" className={`segment ${theme === 'dark' ? 'active' : ''}`} onClick={() => onThemeChange('dark')}>
+                        <Moon size={14} strokeWidth={1.8} />
+                        深色
+                      </button>
+                    </div>
                   </div>
-                  <div className="segmented segmented-compact">
-                    <button type="button" className={`segment ${theme === 'light' ? 'active' : ''}`} onClick={() => onThemeChange('light')}>
-                      <Sun size={14} strokeWidth={1.8} />
-                      浅色
-                    </button>
-                    <button type="button" className={`segment ${theme === 'dark' ? 'active' : ''}`} onClick={() => onThemeChange('dark')}>
-                      <Moon size={14} strokeWidth={1.8} />
-                      深色
-                    </button>
+                </div>
+
+                <div className="appearance-block">
+                  <div className="appearance-block-head">
+                    <strong>整体风格</strong>
+                    <span>改变圆角、边框、阴影与字体气质，可与任意配色叠加。</span>
                   </div>
+                  <div className="appearance-style-grid" role="group" aria-label="整体风格">
+                    {UI_STYLE_PRESETS.map((s) => (
+                      <button
+                        type="button"
+                        key={s.id}
+                        aria-pressed={appUiStyle === s.id}
+                        className={`appearance-style-card ${appUiStyle === s.id ? 'active' : ''}`}
+                        onClick={() => setAppUiStyle(s.id)}
+                      >
+                        <span className={`style-thumb style-thumb-${s.id}`} aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                        <strong>{s.name}</strong>
+                        <em>{s.desc}</em>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="appearance-block">
+                  <div className="appearance-block-head">
+                    <strong>整体配色</strong>
+                    <span>为整个界面换一套色调：底色、侧栏、卡片与文字都会同步协调变化。</span>
+                  </div>
+                  <div className="appearance-palette-grid" role="group" aria-label="整体配色">
+                    {PALETTE_PRESETS.map((p) => {
+                      const swatchTone = p.id === 'custom' ? appTone || '#5b8def' : p.tone;
+                      return (
+                        <button
+                          type="button"
+                          key={p.id}
+                          aria-pressed={appPalette === p.id}
+                          className={`appearance-palette-card ${appPalette === p.id ? 'active' : ''}`}
+                          onClick={() => setAppPalette(p.id)}
+                        >
+                          {p.id === 'mono' ? (
+                            <span className="palette-swatch palette-swatch-mono" aria-hidden="true" />
+                          ) : (
+                            <span
+                              className="palette-swatch"
+                              aria-hidden="true"
+                              style={{
+                                background: `linear-gradient(135deg, color-mix(in srgb, ${swatchTone} 26%, #ffffff), color-mix(in srgb, ${swatchTone} 66%, #ffffff) 52%, color-mix(in srgb, ${swatchTone} 82%, #000000))`,
+                              }}
+                            />
+                          )}
+                          <strong>{p.name}</strong>
+                          <em>{p.desc}</em>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {appPalette === 'custom' && (
+                    <div className="appearance-inline-color">
+                      <label htmlFor="set-tone-color">自定义整体色调</label>
+                      <input id="set-tone-color" type="color" value={appTone} onChange={(e) => setAppTone(e.target.value)} />
+                      <span className="appearance-color-code">{appTone.toUpperCase()}</span>
+                      <span className="appearance-hint-inline">浅色主题生成柔和同色底，深色主题生成同色系夜幕。</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="appearance-block">
+                  <div className="appearance-block-head">
+                    <strong>强调色</strong>
+                    <span>用于发送按钮、选中态、开关与关键高亮。</span>
+                  </div>
+                  <div className="appearance-accent-row" role="group" aria-label="强调色">
+                    {ACCENT_PRESETS.map((a) => {
+                      const selected = appAccent === a.color;
+                      return (
+                        <button
+                          type="button"
+                          key={a.id}
+                          title={a.name}
+                          aria-label={`强调色：${a.name}`}
+                          aria-pressed={selected}
+                          className={`accent-dot ${a.id === 'mono' ? 'accent-dot-mono' : ''} ${selected ? 'active' : ''}`}
+                          style={a.color ? { background: a.color } : undefined}
+                          onClick={() => setAppAccent(a.color)}
+                        >
+                          {selected && <Check size={13} strokeWidth={2.6} />}
+                        </button>
+                      );
+                    })}
+                    <label
+                      className={`accent-custom ${appAccent && !ACCENT_PRESETS.some((a) => a.color === appAccent) ? 'active' : ''}`}
+                      title="自定义强调色"
+                    >
+                      <input
+                        type="color"
+                        aria-label="自定义强调色"
+                        value={appAccent || '#4f6ef7'}
+                        onChange={(e) => setAppAccent(e.target.value)}
+                      />
+                      <span
+                        className="accent-custom-swatch"
+                        style={{
+                          background:
+                            appAccent ||
+                            'conic-gradient(from 40deg, #4f6ef7, #8b5cf6, #e2558a, #d98b12, #0d9488, #4f6ef7)',
+                        }}
+                      />
+                      <span>自定义</span>
+                    </label>
+                  </div>
+                  <div className="appearance-accent-current">
+                    <span>当前强调色</span>
+                    <strong>{appAccent ? appAccent.toUpperCase() : '经典黑白（随主题自动反色）'}</strong>
+                  </div>
+                </div>
+
+                <div className="appearance-block">
+                  <div className="appearance-block-head">
+                    <strong>自定义背景图片</strong>
+                    <span>支持 JPG / PNG / WebP，自动压缩到 1920px 内；可叠加模糊、暗化与玻璃材质。</span>
+                  </div>
+                  <div className="appearance-bg-editor">
+                    <div className="appearance-bg-thumb">
+                      {appBgImage ? (
+                        <>
+                          <img
+                            src={appBgImage}
+                            alt="背景图片预览"
+                            style={{ filter: `blur(${Math.min(14, appBgBlur * 0.3).toFixed(1)}px)` }}
+                          />
+                          <span className="appearance-bg-veil" style={{ opacity: appBgDim / 100 }} />
+                        </>
+                      ) : (
+                        <div className="appearance-bg-empty">
+                          <ImageIcon size={22} strokeWidth={1.6} />
+                          <span>还没有背景图片</span>
+                        </div>
+                      )}
+                      {appBgImage && <span className="appearance-bg-badge">已载入</span>}
+                    </div>
+                    <div className="appearance-bg-side">
+                      <div className="appearance-bg-buttons">
+                        <input
+                          ref={bgFileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="visually-hidden-input"
+                          onChange={(e) => void handleBgFileChange(e)}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-small"
+                          disabled={appearanceBusy}
+                          onClick={() => bgFileInputRef.current?.click()}
+                        >
+                          {appearanceBusy ? <Loader2 size={14} className="spin" /> : <Upload size={14} />}
+                          {appearanceBusy ? '正在处理…' : appBgImage ? '更换图片' : '选择图片'}
+                        </button>
+                        {appBgImage && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-small"
+                            disabled={appearanceBusy}
+                            onClick={() => setAppBgImage('')}
+                          >
+                            <Trash2 size={14} />
+                            移除背景
+                          </button>
+                        )}
+                      </div>
+                      {appearanceError && (
+                        <p className="appearance-error" role="alert">
+                          {appearanceError}
+                        </p>
+                      )}
+                      <div className="appearance-slider-row">
+                        <div className="appearance-slider-text">
+                          <strong>背景模糊</strong>
+                          <span>柔化背景细节，让文字更清晰</span>
+                        </div>
+                        <div className="appearance-slider-control">
+                          <input
+                            type="range"
+                            min={0}
+                            max={40}
+                            step={1}
+                            value={appBgBlur}
+                            disabled={!appBgImage}
+                            aria-label="背景模糊"
+                            onChange={(e) => setAppBgBlur(Number(e.target.value))}
+                          />
+                          <em>{Math.round(appBgBlur)}px</em>
+                        </div>
+                      </div>
+                      <div className="appearance-slider-row">
+                        <div className="appearance-slider-text">
+                          <strong>背景暗化</strong>
+                          <span>压暗背景，提升前景可读性</span>
+                        </div>
+                        <div className="appearance-slider-control">
+                          <input
+                            type="range"
+                            min={0}
+                            max={80}
+                            step={1}
+                            value={appBgDim}
+                            disabled={!appBgImage}
+                            aria-label="背景暗化"
+                            onChange={(e) => setAppBgDim(Number(e.target.value))}
+                          />
+                          <em>{Math.round(appBgDim)}%</em>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="appearance-block">
+                  <div className="appearance-block-head">
+                    <strong>界面材质</strong>
+                    <span>毛玻璃柔焦透出背景；液态玻璃加入流动高光、折射边缘与通透景深。</span>
+                  </div>
+                  <div className="appearance-glass-grid" role="group" aria-label="界面材质">
+                    {GLASS_PRESETS.map((g) => (
+                      <button
+                        type="button"
+                        key={g.id}
+                        aria-pressed={appGlassMode === g.id}
+                        className={`appearance-glass-card ${appGlassMode === g.id ? 'active' : ''}`}
+                        onClick={() => setAppGlassMode(g.id)}
+                      >
+                        <span className={`glass-thumb glass-thumb-${g.id}`} aria-hidden="true">
+                          <i />
+                          <i />
+                        </span>
+                        <strong>{g.name}</strong>
+                        <em>{g.desc}</em>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="appearance-slider-row appearance-slider-wide">
+                    <div className="appearance-slider-text">
+                      <strong>玻璃强度</strong>
+                      <span>控制模糊程度与通透层次</span>
+                    </div>
+                    <div className="appearance-slider-control">
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={appGlassStrength}
+                        disabled={appGlassMode === 'off'}
+                        aria-label="玻璃强度"
+                        onChange={(e) => setAppGlassStrength(Number(e.target.value))}
+                      />
+                      <em>{Math.round(appGlassStrength)}%</em>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="appearance-footer-row">
+                  <span className="appearance-preview-note">
+                    <Sparkles size={14} />
+                    修改会立即预览；点击底部「保存设置」永久生效，关闭设置则自动还原。
+                  </span>
+                  <button type="button" className="btn btn-ghost btn-small" onClick={resetAppearanceDraft}>
+                    <RotateCcw size={14} />
+                    恢复默认外观
+                  </button>
                 </div>
               </section>
 
@@ -2530,10 +3836,10 @@ export function SettingsModal(props: SettingsModalProps) {
                     </div>
                   </div>
                   <p>
-                    一款简约黑白风格的语音聊天桌面应用：支持 DeepSeek、OpenAI、Anthropic Claude、Gemini、OpenRouter、硅基流动等 20+ 服务商及自定义 API，语音识别（SenseVoice）与语音合成（Breeze TTS 2）模型随安装包内置，完全在本机离线运行。
+                    一款简约黑白风格的语音聊天桌面应用：支持 DeepSeek、OpenAI、Anthropic Claude、Gemini、OpenRouter、硅基流动等 20+ 服务商及自定义 API。语音合成支持 Breeze TTS 2 本地高质、Windows 系统语音轻量本地、OpenAI 兼容 API 三种模式；语音识别支持 SenseVoice 本地与 OpenAI 兼容 API 两种模式，可按设备自由组合。
                   </p>
                   <p className="about-note">
-                    对话功能需要联网并消耗所选服务商的 API 额度；本地语音识别与朗读不消耗网络或额度。
+                    对话功能需要联网并消耗所选服务商的 API 额度；本地语音识别与朗读不消耗网络或额度；使用 API 语音合成/识别时由对应服务商计费。
                   </p>
                   <div className="about-links">
                     {provider === 'deepseek' && (
@@ -2556,6 +3862,7 @@ export function SettingsModal(props: SettingsModalProps) {
               </section>
             </>
           )}
+          </div>
         </div>
 
         <div className="settings-foot">

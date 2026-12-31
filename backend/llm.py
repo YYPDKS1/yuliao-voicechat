@@ -22,7 +22,7 @@ from providers import (
 logger = logging.getLogger("voicechat.llm")
 
 DEFAULT_MODEL = "deepseek-flash"
-USER_AGENT = "VoiceChat/2.5"
+USER_AGENT = "VoiceChat/2.6"
 ANTHROPIC_VERSION = "2023-06-01"
 WEB_SEARCH_TOOL_TYPE = "deepseek_web_search"
 
@@ -116,7 +116,7 @@ def web_search_available(cfg: dict[str, Any]) -> bool:
 
 
 # --------------------------------------------------------------------- URLs
-_OP_SUFFIXES = ("/chat/completions", "/messages", "/models")
+_OP_SUFFIXES = ("/chat/completions", "/messages", "/models", "/audio/speech", "/audio/transcriptions")
 
 
 def normalize_base_url(base_url: str, default: str = "https://api.deepseek.com") -> str:

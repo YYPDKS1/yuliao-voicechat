@@ -1,23 +1,23 @@
 <#
 .SYNOPSIS
-  Merge and verify the split VoiceChat 2.5.0 installer.
+  Merge and verify the split VoiceChat 2.8.0 installer.
 
 .DESCRIPTION
-  VoiceChat-Setup-2.5.0.exe is about 3.41 GiB, which exceeds GitHub's 2 GB
+  VoiceChat-Setup-2.8.0.exe is about 3.41 GiB, which exceeds GitHub's 2 GB
   per-release-asset limit. It is published as two parts:
-    VoiceChat-Setup-2.5.0.exe.001
-    VoiceChat-Setup-2.5.0.exe.002
+    VoiceChat-Setup-2.8.0.exe.001
+    VoiceChat-Setup-2.8.0.exe.002
   Download both parts and this script into the same folder, then run:
     powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1
   The script merges the parts, verifies size and SHA-256, and writes
-  VoiceChat-Setup-2.5.0.exe next to the parts.
+  VoiceChat-Setup-2.8.0.exe next to the parts.
 
 .PARAMETER Directory
   Folder containing the parts. Defaults to the folder containing this script,
   or the current directory when the script is piped into Invoke-Expression.
 
 .PARAMETER Force
-  Overwrite an existing VoiceChat-Setup-2.5.0.exe.
+  Overwrite an existing VoiceChat-Setup-2.8.0.exe.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1
@@ -29,10 +29,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$baseName = 'VoiceChat-Setup-2.5.0.exe'
+$baseName = 'VoiceChat-Setup-2.8.0.exe'
 $partCount = 2
-$expectedHash = '2F82B9F2019749B5B28AA2A92D86635DD9787FA469316F0FCAD72764DDD050E8'
-$expectedSize = 3660171394
+$expectedHash = 'C8B48DE9760D70E2E922F4FC6883B2077B63A954898F7EA2A875117315363DD3'
+$expectedSize = 3659346431
 
 if ([string]::IsNullOrWhiteSpace($Directory)) {
     if ($PSScriptRoot) {

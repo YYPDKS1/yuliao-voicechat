@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import base64
 import binascii
+import codecs
 import copy
 import json
 import logging
@@ -36,10 +37,24 @@ from computer import (
     normalize_mouse_id,
     parse_tool_arguments,
 )
+from agents import (
+    AgentError,
+    CREATE_NO_WINDOW,
+    PRESET_BY_ID,
+    build_chat_command,
+    clean_agent_text,
+    detect_agents,
+    terminate_process_tree,
+    test_agent_connection,
+)
+from balance import fetch_balance
 from config import (
     APP_VERSION,
     ConfigError,
     ConfigStore,
+    STT_ENGINES,
+    TTS_API_FORMATS,
+    TTS_ENGINES,
     resolve_tts_instruction,
     resolve_tts_parts,
 )
@@ -54,6 +69,8 @@ from custom_voices import (
 )
 from engine import EngineError, SpeechEngine
 from llm import DeepSeekClient, LLMError, ensure_vision_cfg, web_search_available
+from local_models import LocalModelManager, ModelDownloadError
+from terminal import TerminalManager
 from memory import (
     DEFAULT_PERSONA_ID,
     MAX_MEMORIES,
@@ -78,6 +95,16 @@ from memory import (
     parse_memory_ops,
 )
 from providers import CUSTOM_PROVIDER_ID, normalize_protocol, provider_by_id
+from speech_apis import (
+    list_system_voices,
+    stt_api_transcribe,
+    synthesize_system_wav,
+    system_tts_info,
+    test_stt_api,
+    tts_api_synthesize,
+    wav_duration_seconds,
+)
+from usage_metrics import StreamMetrics
 
 logger = logging.getLogger("voicechat.server")
 
@@ -211,6 +238,14 @@ def _tool_title(name: str, args: dict[str, Any]) -> str:
         return f"打开 {target[:36]}" if target else "打开应用"
     if name == "wait":
         return f"等待 {args.get('seconds', 1)} 秒"
+    if name == "terminal_run":
+        command = args.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return "终端执行命令"
+        preview = command.replace("\n", " ").strip()
+        if len(preview) > 36:
+            preview = preview[:35] + "…"
+        return f"终端：{preview}"
     return name or "电脑操作"
 
 
@@ -302,6 +337,80 @@ def _prepare_tts_call(
     }
 
 
+TTS_ENGINE_LABELS = {
+    "breeze": "Breeze TTS 2 本地",
+    "system": "Windows 系统语音 · 轻量",
+    "api": "自定义 TTS API",
+}
+STT_ENGINE_LABELS = {
+    "local": "SenseVoice 本地",
+    "api": "自定义语音识别 API",
+}
+
+
+def _speech_status(engine_status: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """Overlay the configured speech modes on the local engine's loading state."""
+    st = dict(engine_status or {})
+    errors = dict(st.get("errors") or {})
+    st.setdefault("asr", "loading")
+    st.setdefault("tts", "loading")
+    tts_mode = str(cfg.get("tts_engine") or "breeze")
+    stt_mode = str(cfg.get("stt_engine") or "local")
+    if tts_mode not in TTS_ENGINES:
+        tts_mode = "breeze"
+    if stt_mode not in STT_ENGINES:
+        stt_mode = "local"
+    if tts_mode != "breeze":
+        st["tts"] = "ready"
+        errors.pop("tts", None)
+    if stt_mode != "local":
+        st["asr"] = "ready"
+        errors.pop("asr", None)
+    st["errors"] = errors
+    st["tts_mode"] = tts_mode
+    st["asr_mode"] = stt_mode
+    st["tts_label"] = TTS_ENGINE_LABELS[tts_mode]
+    st["asr_label"] = STT_ENGINE_LABELS[stt_mode]
+    st["ready"] = st.get("asr") == "ready" and st.get("tts") == "ready"
+    return st
+
+
+def _configure_engine_modes(engine, cfg: dict[str, Any]) -> None:
+    configure = getattr(engine, "configure_local", None)
+    if not callable(configure):
+        return
+    asr_local = str(cfg.get("stt_engine") or "local") == "local"
+    tts_local = str(cfg.get("tts_engine") or "breeze") == "breeze"
+    try:
+        configure(asr_local=asr_local, tts_local=tts_local)
+    except Exception:  # pragma: no cover - never break config saving
+        logger.exception("Could not reconfigure local speech engines")
+
+
+def _transcribe_with_cfg(cfg: dict[str, Any], engine, wav_bytes: bytes, language: str) -> str:
+    if str(cfg.get("stt_engine") or "local") == "api":
+        return stt_api_transcribe(wav_bytes, cfg, language)
+    return engine.transcribe(wav_bytes, language)
+
+
+def _synthesize_api_or_system(
+    text: str,
+    cfg: dict[str, Any],
+    speed: float,
+    cancel_event: threading.Event | None = None,
+) -> tuple[bytes, str]:
+    """Synthesize one clip with the non-Breeze engines (system SAPI or API TTS)."""
+    mode = str(cfg.get("tts_engine") or "breeze")
+    if mode == "api":
+        return tts_api_synthesize(text, cfg, speed, cancel_event)
+    if mode == "system":
+        return (
+            synthesize_system_wav(text, str(cfg.get("tts_system_voice") or ""), speed),
+            "audio/wav",
+        )
+    raise EngineError("当前不是轻量或 API 语音模式")
+
+
 class WSConnection:
     """Per-WebSocket task manager for streaming chat and speech synthesis."""
 
@@ -316,6 +425,7 @@ class WSConnection:
         custom_store: CustomVoiceStore | None = None,
         memory_store: MemoryStore | None = None,
         persona_store: PersonaStore | None = None,
+        terminal: TerminalManager | None = None,
     ):
         self.ws = ws
         self.engine = engine
@@ -325,10 +435,24 @@ class WSConnection:
         self.persona_store = persona_store
         self.llm = llm
         self.computer = computer if computer is not None else WindowsComputer()
+        if terminal is None:
+            base_cfg = store.get()
+            terminal = TerminalManager(
+                initial_shell=str(base_cfg.get("terminal_shell") or "powershell"),
+                initial_cwd=str(base_cfg.get("terminal_cwd") or ""),
+            )
+        self.terminal = terminal
+        self._terminal_loop: asyncio.AbstractEventLoop | None = None
         self.max_computer_steps = max(1, int(max_computer_steps))
         self.send_lock = asyncio.Lock()
         self.tasks: dict[str, asyncio.Task] = {}
         self.closed = False
+
+    def _bind_terminal(self) -> None:
+        loop = asyncio.get_running_loop()
+        if self._terminal_loop is not loop:
+            self.terminal.set_emitter(loop, self.send)
+            self._terminal_loop = loop
 
     async def send(self, payload: dict[str, Any]) -> bool:
         if self.closed:
@@ -370,6 +494,7 @@ class WSConnection:
         if mtype == "ping":
             await self.send({"type": "pong", "t": time.time()})
             return
+        self._bind_terminal()
         if mtype == "chat":
             rid = str(msg.get("request_id") or "")
             messages = msg.get("messages")
@@ -404,7 +529,72 @@ class WSConnection:
         if mtype == "tts_cancel":
             self.cancel(f"tts:{msg.get('request_id') or ''}")
             return
+        if mtype == "terminal_exec":
+            command = msg.get("command")
+            if not isinstance(command, str) or not command.strip():
+                await self.send({"type": "terminal_error", "message": "命令不能为空。"})
+                return
+            rid = str(msg.get("request_id") or f"term-{int(time.time() * 1000)}")
+            self._register(f"term:{rid}", self._run_terminal_exec(rid, command))
+            return
+        if mtype == "terminal_cancel":
+            try:
+                await self.terminal.cancel_current("用户已停止当前终端命令。")
+            except Exception as exc:
+                await self.send({"type": "terminal_error", "message": f"停止终端失败：{exc}"})
+            return
+        if mtype == "terminal_set_shell":
+            self._register("term-shell", self._terminal_set_shell(msg.get("shell")))
+            return
+        if mtype == "terminal_clear":
+            self._register("term-clear", self._terminal_clear())
+            return
         await self.send({"type": "error", "message": f"未知的消息类型：{mtype}"})
+
+    async def _run_terminal_exec(self, rid: str, command: str) -> None:
+        cfg = self.store.get()
+        try:
+            timeout = float(cfg.get("terminal_timeout_sec", 120) or 120)
+        except (TypeError, ValueError):
+            timeout = 120.0
+        try:
+            result = await self.terminal.run_command(command, timeout=timeout)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Terminal exec failed")
+            await self.send({"type": "terminal_error", "message": f"终端执行异常：{exc}"})
+            return
+        if result.get("terminal_id"):
+            return
+        note = str(result.get("error") or result.get("message") or "命令未能执行。")
+        await self.send({"type": "terminal_error", "message": note})
+        try:
+            await self.send({"type": "terminal_state", "state": self.terminal.snapshot(include_output=False)})
+        except Exception:
+            pass
+
+    async def _terminal_set_shell(self, shell: Any) -> None:
+        try:
+            result = await self.terminal.set_shell(shell)
+        except Exception as exc:
+            await self.send({"type": "terminal_error", "message": f"切换终端失败：{exc}"})
+            return
+        if not result.get("ok"):
+            await self.send({"type": "terminal_error", "message": str(result.get("error") or "切换终端失败。")})
+            return
+        await self.send({"type": "terminal_state", "state": result.get("state") or self.terminal.snapshot(include_output=False)})
+
+    async def _terminal_clear(self) -> None:
+        try:
+            result = await self.terminal.clear_history()
+        except Exception as exc:
+            await self.send({"type": "terminal_error", "message": f"清空终端失败：{exc}"})
+            return
+        if not result.get("ok"):
+            await self.send({"type": "terminal_error", "message": str(result.get("error") or "清空终端失败。")})
+            return
+        await self.send({"type": "terminal_state", "state": result.get("state") or self.terminal.snapshot(include_output=False)})
 
     async def _run_chat(
         self,
@@ -419,7 +609,14 @@ class WSConnection:
         reasoning_parts: list[str] = []
         server_tool_calls: list[dict[str, Any]] = []
         annotations: list[dict[str, Any]] = []
+        metrics = StreamMetrics()
+        last_stats_at = 0.0
+        sent_live_stats = False
         await self.send({"type": "chat_start", "request_id": rid})
+        initial_cfg = self.store.get()
+        if str(initial_cfg.get("agent_engine") or "").strip():
+            await self._run_agent_chat(rid, messages, voice_call, conv_id, conv_title, initial_cfg)
+            return
         if computer_use:
             await self._run_computer_chat(rid, messages, voice_call, conv_id, conv_title)
             return
@@ -434,42 +631,73 @@ class WSConnection:
             # decides whether to search and executes it remotely.  Never mix it
             # with computer-use function tools (not yet supported by DeepSeek).
             use_web_search = bool(cfg.get("web_search_enabled", True)) and web_search_available(cfg)
-            async for event in self.llm.chat_stream(messages, cfg, web_search=use_web_search):
-                etype = event.get("type")
-                if etype == "content":
-                    text = str(event.get("text") or "")
-                    if text:
-                        parts.append(text)
-                        await self.send({"type": "chat_delta", "request_id": rid, "content": text})
-                elif etype == "reasoning":
-                    text = str(event.get("text") or "")
-                    if text:
-                        reasoning_parts.append(text)
-                        await self.send({"type": "chat_delta", "request_id": rid, "reasoning": text})
-                elif etype == "usage":
-                    await self.send({"type": "chat_usage", "request_id": rid, "usage": event.get("usage")})
-                elif etype == "server_tool_event":
-                    stage = str(event.get("event") or "")
-                    if stage in ("call_started", "call_completed"):
-                        payload: dict[str, Any] = {
-                            "type": "web_search",
-                            "request_id": rid,
-                            "stage": stage,
-                            "call": event.get("call") or {},
-                        }
-                        if event.get("step") is not None:
-                            payload["step"] = event.get("step")
-                        await self.send(payload)
-                elif etype == "server_tool_result":
-                    server_tool_calls = event.get("server_tool_calls") or []
-                    annotations = event.get("annotations") or []
-                elif etype == "done":
-                    break
+
+            async def emit_live_stats() -> None:
+                nonlocal last_stats_at, sent_live_stats
+                now = time.perf_counter()
+                if sent_live_stats and now - last_stats_at < 0.12:
+                    return
+                last_stats_at = now
+                sent_live_stats = True
+                await self.send({"type": "chat_stats", "request_id": rid, **metrics.snapshot(now)})
+
+            metrics.start_round()
+            try:
+                async for event in self.llm.chat_stream(messages, cfg, web_search=use_web_search):
+                    etype = event.get("type")
+                    if etype == "content":
+                        text = str(event.get("text") or "")
+                        if text:
+                            parts.append(text)
+                            metrics.add_output(text)
+                            await self.send({"type": "chat_delta", "request_id": rid, "content": text})
+                            await emit_live_stats()
+                    elif etype == "reasoning":
+                        text = str(event.get("text") or "")
+                        if text:
+                            reasoning_parts.append(text)
+                            metrics.add_output(text)
+                            await self.send({"type": "chat_delta", "request_id": rid, "reasoning": text})
+                            await emit_live_stats()
+                    elif etype == "usage":
+                        usage = event.get("usage")
+                        metrics.update_usage(usage)
+                        await self.send(
+                            {
+                                "type": "chat_usage",
+                                "request_id": rid,
+                                "usage": usage,
+                                "stats": metrics.snapshot(),
+                            }
+                        )
+                        last_stats_at = time.perf_counter()
+                        sent_live_stats = True
+                    elif etype == "server_tool_event":
+                        stage = str(event.get("event") or "")
+                        if stage in ("call_started", "call_completed"):
+                            payload: dict[str, Any] = {
+                                "type": "web_search",
+                                "request_id": rid,
+                                "stage": stage,
+                                "call": event.get("call") or {},
+                            }
+                            if event.get("step") is not None:
+                                payload["step"] = event.get("step")
+                            await self.send(payload)
+                    elif etype == "server_tool_result":
+                        server_tool_calls = event.get("server_tool_calls") or []
+                        annotations = event.get("annotations") or []
+                    elif etype == "done":
+                        break
+            finally:
+                metrics.end_round()
+            final_stats = metrics.snapshot(final=True)
             done_payload: dict[str, Any] = {
                 "type": "chat_done",
                 "request_id": rid,
                 "content": "".join(parts),
                 "reasoning": "".join(reasoning_parts),
+                "stats": final_stats,
             }
             if server_tool_calls:
                 done_payload["server_tool_calls"] = server_tool_calls
@@ -498,6 +726,206 @@ class WSConnection:
         except Exception as exc:  # pragma: no cover - defensive
             logger.exception("Unexpected chat error")
             await self.send({"type": "chat_error", "request_id": rid, "message": f"对话出现异常：{exc}", "code": "internal_error"})
+
+    # ------------------------------------------------ external agent chat
+    async def _run_agent_chat(
+        self,
+        rid: str,
+        messages: list[Any],
+        voice_call: bool = False,
+        conv_id: str = "",
+        conv_title: str = "",
+        cfg: dict[str, Any] | None = None,
+    ) -> None:
+        cfg = cfg if isinstance(cfg, dict) else self.store.get()
+        engine = str(cfg.get("agent_engine") or "").strip()
+        preset = PRESET_BY_ID.get(engine)
+        label = str(preset["name"]) if preset else (engine or "外部 Agent")
+        parts: list[str] = []
+        err_parts: list[str] = []
+        started = time.perf_counter()
+        first_delta_at: float | None = None
+        proc: asyncio.subprocess.Process | None = None
+        pump_tasks: list[asyncio.Task] = []
+
+        await self.send(
+            {
+                "type": "chat_model",
+                "request_id": rid,
+                "model": label,
+                "thinking": False,
+                "agent_engine": engine,
+            }
+        )
+        prompt = _latest_user_text(messages)
+        if not prompt:
+            await self.send(
+                {
+                    "type": "chat_error",
+                    "request_id": rid,
+                    "message": "没有可发送给外部 Agent 的文本内容。",
+                    "code": "bad_request",
+                }
+            )
+            return
+        try:
+            info = build_chat_command(engine, cfg, prompt)
+        except AgentError as exc:
+            await self.send({"type": "chat_error", "request_id": rid, "message": str(exc), "code": "agent_unavailable"})
+            return
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *info["argv"],
+                cwd=info["cwd"],
+                env=info["env"],
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        except OSError as exc:
+            await self.send(
+                {
+                    "type": "chat_error",
+                    "request_id": rid,
+                    "message": f"无法启动外部 Agent（{label}）：{exc}",
+                    "code": "agent_start_failed",
+                }
+            )
+            return
+
+        async def pump_stream(reader: asyncio.StreamReader, kind: str) -> None:
+            nonlocal first_delta_at
+            decoder = codecs.getincrementaldecoder("utf-8")("replace")
+            while True:
+                chunk = await reader.read(2048)
+                if not chunk:
+                    break
+                text = clean_agent_text(decoder.decode(chunk))
+                if not text:
+                    continue
+                if kind == "stdout":
+                    if first_delta_at is None:
+                        first_delta_at = time.perf_counter()
+                    parts.append(text)
+                    await self.send({"type": "chat_delta", "request_id": rid, "content": text})
+                else:
+                    err_parts.append(text)
+            tail = clean_agent_text(decoder.decode(b"", final=True))
+            if tail:
+                if kind == "stdout":
+                    if first_delta_at is None:
+                        first_delta_at = time.perf_counter()
+                    parts.append(tail)
+                    await self.send({"type": "chat_delta", "request_id": rid, "content": tail})
+                else:
+                    err_parts.append(tail)
+
+        try:
+            pump_tasks = [
+                asyncio.create_task(pump_stream(proc.stdout, "stdout")),
+                asyncio.create_task(pump_stream(proc.stderr, "stderr")),
+            ]
+            try:
+                returncode = await asyncio.wait_for(proc.wait(), timeout=info["timeout_sec"])
+            except asyncio.TimeoutError:
+                terminate_process_tree(proc)
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=5)
+                except Exception:
+                    pass
+                for task in pump_tasks:
+                    task.cancel()
+                await asyncio.gather(*pump_tasks, return_exceptions=True)
+                await self.send(
+                    {
+                        "type": "chat_error",
+                        "request_id": rid,
+                        "message": f"{label} 执行超时（{int(info['timeout_sec'])} 秒），已终止进程。",
+                        "code": "agent_timeout",
+                    }
+                )
+                return
+            try:
+                await asyncio.wait_for(asyncio.gather(*pump_tasks), timeout=8)
+            except asyncio.TimeoutError:
+                for task in pump_tasks:
+                    task.cancel()
+
+            content = "".join(parts).strip()
+            stderr_text = clean_agent_text("".join(err_parts)).strip()
+            if returncode != 0:
+                excerpt = stderr_text[-800:] if stderr_text else ""
+                message = f"{label} 执行失败（退出码 {returncode}）" + (f"：{excerpt}" if excerpt else "。")
+                await self.send({"type": "chat_error", "request_id": rid, "message": message, "code": "agent_failed"})
+                return
+            if not content:
+                content = stderr_text or f"{label} 已完成任务，但没有返回文本输出。"
+                parts.append(content)
+                await self.send({"type": "chat_delta", "request_id": rid, "content": content})
+            elapsed_ms = int(round((time.perf_counter() - started) * 1000))
+            ttft_ms = int(round(((first_delta_at or time.perf_counter()) - started) * 1000))
+            await self.send(
+                {
+                    "type": "chat_done",
+                    "request_id": rid,
+                    "content": content,
+                    "reasoning": "",
+                    "stats": {
+                        "elapsed_ms": elapsed_ms,
+                        "gen_ms": elapsed_ms,
+                        "ttft_ms": ttft_ms,
+                        "output_chars": len(content),
+                        "output_tokens": 0,
+                        "tokens_per_sec": 0,
+                        "speed_source": "none",
+                        "prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "reasoning_tokens": 0,
+                        "total_tokens": 0,
+                        "cache_hit_tokens": 0,
+                        "cache_miss_tokens": 0,
+                        "cache_total_tokens": 0,
+                        "cache_hit_rate": None,
+                        "has_cache_data": False,
+                        "rounds": 1,
+                        "final": True,
+                    },
+                }
+            )
+            self._schedule_memory(rid, messages, content, conv_id, conv_title, auto_capture=False)
+        except asyncio.CancelledError:
+            if proc is not None and proc.returncode is None:
+                terminate_process_tree(proc)
+            for task in pump_tasks:
+                task.cancel()
+            if pump_tasks:
+                await asyncio.gather(*pump_tasks, return_exceptions=True)
+            await self.send(
+                {
+                    "type": "chat_cancelled",
+                    "request_id": rid,
+                    "content": "".join(parts).strip(),
+                    "reasoning": "",
+                }
+            )
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.exception("External agent chat failed")
+            await self.send(
+                {
+                    "type": "chat_error",
+                    "request_id": rid,
+                    "message": f"外部 Agent 出现异常：{exc}",
+                    "code": "internal_error",
+                }
+            )
+        finally:
+            if proc is not None and proc.returncode is None:
+                terminate_process_tree(proc)
+            for task in pump_tasks:
+                if not task.done():
+                    task.cancel()
 
     # ----------------------------------------------- global memory capture
     def _schedule_memory(
@@ -637,8 +1065,20 @@ class WSConnection:
     ) -> None:
         parts: list[str] = []
         reasoning_parts: list[str] = []
+        metrics = StreamMetrics()
+        last_stats_at = 0.0
+        sent_live_stats = False
         computer_started = False
         mouse_events_on = {"active": False}
+
+        async def emit_live_stats() -> None:
+            nonlocal last_stats_at, sent_live_stats
+            now = time.perf_counter()
+            if sent_live_stats and now - last_stats_at < 0.12:
+                return
+            last_stats_at = now
+            sent_live_stats = True
+            await self.send({"type": "chat_stats", "request_id": rid, **metrics.snapshot(now)})
 
         def stop_mouse_events() -> None:
             mouse_events_on["active"] = False
@@ -719,35 +1159,63 @@ class WSConnection:
             force_final = False
             while True:
                 request_messages = _prune_old_screenshots(history, keep=2)
-                tools = None if force_final else COMPUTER_TOOLS
+                if force_final:
+                    tools = None
+                elif cfg.get("terminal_ai_enabled", True):
+                    tools = COMPUTER_TOOLS
+                else:
+                    tools = [
+                        t
+                        for t in COMPUTER_TOOLS
+                        if str((t.get("function") or {}).get("name") or "") != "terminal_run"
+                    ]
                 turn_content: list[str] = []
                 turn_reasoning: list[str] = []
                 turn_tool_calls: list[dict[str, Any]] = []
-                async for event in self.llm.chat_stream(
-                    request_messages,
-                    cfg,
-                    tools=tools,
-                    allow_multimodal=True,
-                ):
-                    etype = event.get("type")
-                    if etype == "content":
-                        text = str(event.get("text") or "")
-                        if text:
-                            turn_content.append(text)
-                            parts.append(text)
-                            await self.send({"type": "chat_delta", "request_id": rid, "content": text})
-                    elif etype == "reasoning":
-                        text = str(event.get("text") or "")
-                        if text:
-                            turn_reasoning.append(text)
-                            reasoning_parts.append(text)
-                            await self.send({"type": "chat_delta", "request_id": rid, "reasoning": text})
-                    elif etype == "usage":
-                        await self.send({"type": "chat_usage", "request_id": rid, "usage": event.get("usage")})
-                    elif etype == "tool_calls":
-                        turn_tool_calls.extend(event.get("tool_calls") or [])
-                    elif etype == "done":
-                        break
+                metrics.start_round()
+                try:
+                    async for event in self.llm.chat_stream(
+                        request_messages,
+                        cfg,
+                        tools=tools,
+                        allow_multimodal=True,
+                    ):
+                        etype = event.get("type")
+                        if etype == "content":
+                            text = str(event.get("text") or "")
+                            if text:
+                                turn_content.append(text)
+                                parts.append(text)
+                                metrics.add_output(text)
+                                await self.send({"type": "chat_delta", "request_id": rid, "content": text})
+                                await emit_live_stats()
+                        elif etype == "reasoning":
+                            text = str(event.get("text") or "")
+                            if text:
+                                turn_reasoning.append(text)
+                                reasoning_parts.append(text)
+                                metrics.add_output(text)
+                                await self.send({"type": "chat_delta", "request_id": rid, "reasoning": text})
+                                await emit_live_stats()
+                        elif etype == "usage":
+                            usage = event.get("usage")
+                            metrics.update_usage(usage)
+                            await self.send(
+                                {
+                                    "type": "chat_usage",
+                                    "request_id": rid,
+                                    "usage": usage,
+                                    "stats": metrics.snapshot(),
+                                }
+                            )
+                            last_stats_at = time.perf_counter()
+                            sent_live_stats = True
+                        elif etype == "tool_calls":
+                            turn_tool_calls.extend(event.get("tool_calls") or [])
+                        elif etype == "done":
+                            break
+                finally:
+                    metrics.end_round()
 
                 if force_final or not turn_tool_calls:
                     break
@@ -809,6 +1277,24 @@ class WSConnection:
                             )
                         except Exception as exc:  # pragma: no cover - defensive
                             result = {"ok": False, "error": str(exc)}
+                    elif name == "terminal_run":
+                        if not cfg.get("terminal_ai_enabled", True):
+                            result = {"ok": False, "error": "用户已在设置中关闭了 AI 终端工具。"}
+                        else:
+                            command = (args or {}).get("command")
+                            if not isinstance(command, str) or not command.strip():
+                                command = (args or {}).get("cmd")
+                            timeout_raw = (args or {}).get("timeout")
+                            if timeout_raw is None:
+                                timeout_raw = cfg.get("terminal_timeout_sec", 120)
+                            try:
+                                timeout_val = max(5.0, min(1800.0, float(timeout_raw)))
+                            except (TypeError, ValueError):
+                                timeout_val = 120.0
+                            try:
+                                result = await self.terminal.run_command(command, timeout=timeout_val)
+                            except Exception as exc:  # pragma: no cover - defensive
+                                result = {"ok": False, "error": f"终端执行异常：{exc}"}
                     else:
                         try:
                             result = await asyncio.to_thread(self.computer.execute, name, args or {})
@@ -879,6 +1365,7 @@ class WSConnection:
                     "request_id": rid,
                     "content": content,
                     "reasoning": reasoning,
+                    "stats": metrics.snapshot(final=True),
                 }
             )
             # Computer transcripts are noisy and screen-sensitive: only explicit
@@ -947,6 +1434,17 @@ class WSConnection:
 
             def worker() -> None:
                 try:
+                    mode = str(cfg.get("tts_engine") or "breeze")
+                    if mode in ("api", "system"):
+                        audio, _media_type = _synthesize_api_or_system(text, cfg, speed, cancel_event)
+                        if cancel_event.is_set():
+                            return
+                        duration = wav_duration_seconds(audio)
+                        if duration is None:
+                            duration = max(0.3, len(text.strip()) / max(0.6, 4.0 * speed))
+                        emit(("chunk", 0, audio, float(duration)))
+                        emit(("done",))
+                        return
                     params = _prepare_tts_call(
                         self.engine,
                         self.custom_store,
@@ -1021,6 +1519,12 @@ class WSConnection:
 
     async def close(self) -> None:
         self.closed = True
+        if self._terminal_loop is not None:
+            try:
+                self.terminal.set_emitter(None, None)
+            except Exception:
+                pass
+            self._terminal_loop = None
         tasks = list(self.tasks.values())
         self.tasks.clear()
         for task in tasks:
@@ -1041,6 +1545,8 @@ def create_app(
     custom_store: CustomVoiceStore | None = None,
     memory_store: MemoryStore | None = None,
     persona_store: PersonaStore | None = None,
+    terminal: TerminalManager | None = None,
+    model_manager: LocalModelManager | None = None,
 ) -> FastAPI:
     llm = llm or DeepSeekClient()
     computer_backend = computer if computer is not None else WindowsComputer()
@@ -1053,6 +1559,46 @@ def create_app(
     if persona_store is None:
         persona_store = PersonaStore(store.data_dir)
     store.set_persona_ids(persona_store.ids())
+    if terminal is None:
+        base_terminal_cfg = store.get()
+        terminal = TerminalManager(
+            initial_shell=str(base_terminal_cfg.get("terminal_shell") or "powershell"),
+            initial_cwd=str(base_terminal_cfg.get("terminal_cwd") or ""),
+        )
+        terminal.apply_config(base_terminal_cfg)
+
+    def _configure_modes_for_current_config() -> None:
+        _configure_engine_modes(engine, store.get())
+
+    def _on_local_models_deployed(mode: str) -> None:
+        """Hot-enable newly downloaded local models and switch speech engines to them."""
+        reload_fn = getattr(engine, "reload_local_models", None)
+        reloaded = reload_fn() if callable(reload_fn) else None
+        if isinstance(reloaded, dict):
+            availability = reloaded
+        elif hasattr(engine, "local_models_status"):
+            availability = engine.local_models_status()
+        else:
+            availability = {}
+        current_cfg = store.get()
+        patch: dict[str, Any] = {}
+        if availability.get("tts") and str(current_cfg.get("tts_engine") or "") != "breeze":
+            patch["tts_engine"] = "breeze"
+        if availability.get("asr") and mode in ("all", "sensevoice") and str(current_cfg.get("stt_engine") or "") != "local":
+            patch["stt_engine"] = "local"
+        if patch:
+            store.update(patch)
+        _configure_modes_for_current_config()
+
+    if model_manager is None:
+        model_manager = LocalModelManager(
+            Path(engine.raw_models_dir) if hasattr(engine, "raw_models_dir") else Path(store.data_dir) / "local-models" / "models",
+            Path(engine.raw_breeze_dir) if hasattr(engine, "raw_breeze_dir") else Path(store.data_dir) / "local-models" / "breeze",
+            bundled=not bool(getattr(engine, "models_optional", False)),
+            on_deployed=_on_local_models_deployed,
+        )
+    elif getattr(model_manager, "on_deployed", None) is None and hasattr(model_manager, "on_deployed"):
+        model_manager.on_deployed = _on_local_models_deployed
 
     def _sync_soul() -> None:
         try:
@@ -1099,7 +1645,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if start_engine:
-            engine.start_loading()
+            if hasattr(engine, "configure_local"):
+                _configure_engine_modes(engine, store.get())
+            else:
+                engine.start_loading()
         try:
             yield
         finally:
@@ -1109,6 +1658,10 @@ def create_app(
                     close()
                 except Exception:  # pragma: no cover - defensive
                     logger.exception("Failed to close speech engine cleanly")
+            try:
+                terminal.close()
+            except Exception:  # pragma: no cover - defensive
+                logger.exception("Failed to close terminal cleanly")
 
     app = FastAPI(title="VoiceChat Backend", version=APP_VERSION, lifespan=lifespan)
     app.add_middleware(
@@ -1130,10 +1683,13 @@ def create_app(
     # -------------------------------------------------------------- health
     @app.get("/health")
     async def health():
+        engine_status = _speech_status(engine.status(), store.get())
+        if hasattr(engine, "local_models_status"):
+            engine_status["local_models"] = engine.local_models_status()
         return {
             "status": "ok",
             "version": APP_VERSION,
-            "engine": engine.status(),
+            "engine": engine_status,
             "pid": os.getpid(),
             "time": time.time(),
         }
@@ -1150,6 +1706,12 @@ def create_app(
         except ConfigError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         _sync_soul()
+        current_cfg = store.get()
+        _configure_engine_modes(engine, current_cfg)
+        try:
+            terminal.apply_config(current_cfg)
+        except Exception:
+            logger.debug("Could not apply terminal config", exc_info=True)
         return _config_response()
 
     @app.delete("/api/config/api-key")
@@ -1337,6 +1899,13 @@ def create_app(
             "config": store.public(),
         }
 
+    @app.get("/api/voices/system")
+    async def api_system_voices():
+        try:
+            return await asyncio.to_thread(system_tts_info)
+        except EngineError as exc:
+            return {"ok": False, "voices": [], "default_voice": "", "message": str(exc)}
+
     # ----------------------------------------------------------------- ASR
     @app.post("/api/asr")
     async def api_asr(payload: dict[str, Any] = Body(...)):
@@ -1353,10 +1922,14 @@ def create_app(
         language = payload.get("language") or cfg["asr_language"]
         t0 = time.perf_counter()
         try:
-            text = await asyncio.to_thread(engine.transcribe, wav_bytes, language)
+            text = await asyncio.to_thread(_transcribe_with_cfg, cfg, engine, wav_bytes, language)
         except EngineError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
-        return {"text": text, "elapsed_ms": int((time.perf_counter() - t0) * 1000)}
+        return {
+            "text": text,
+            "elapsed_ms": int((time.perf_counter() - t0) * 1000),
+            "engine": cfg.get("stt_engine", "local"),
+        }
 
     # ----------------------------------------------------------------- TTS
     @app.post("/api/tts")
@@ -1366,18 +1939,22 @@ def create_app(
             raise HTTPException(status_code=400, detail="缺少要朗读的文本")
         if len(text) > 6000:
             raise HTTPException(status_code=400, detail="文本过长")
-        cfg = store.get()
+        draft = payload.get("draft")
+        cfg = _build_draft_cfg(draft) if isinstance(draft, dict) else store.get()
         voice_id = str(payload.get("voice_id") or cfg["voice_id"])
         try:
             speed = float(payload.get("speed") if payload.get("speed") is not None else cfg["voice_speed"])
         except (TypeError, ValueError):
-            speed = float(cfg["voice_speed"])
+            speed = float(cfg.get("voice_speed", 1.0))
         instruction = payload.get("instruction") if isinstance(payload.get("instruction"), str) else None
         style_id = payload.get("style") if isinstance(payload.get("style"), str) else cfg.get("voice_style", "natural")
 
-        def _synthesize() -> bytes:
+        def _synthesize() -> tuple[bytes, str]:
+            mode = str(cfg.get("tts_engine") or "breeze")
+            if mode in ("api", "system"):
+                return _synthesize_api_or_system(text, cfg, speed)
             params = _prepare_tts_call(engine, custom_store, voice_id, instruction, cfg, style_id)
-            return engine.synthesize_wav(
+            wav = engine.synthesize_wav(
                 text,
                 params["voice_id"],
                 speed,
@@ -1386,14 +1963,15 @@ def create_app(
                 params["style"],
                 params["saved_voice_id"],
             )
+            return wav, "audio/wav"
 
         try:
-            wav = await asyncio.to_thread(_synthesize)
+            audio, media_type = await asyncio.to_thread(_synthesize)
         except CustomVoiceError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except EngineError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
-        return Response(content=wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+        return Response(content=audio, media_type=media_type, headers={"Cache-Control": "no-store"})
 
     # ---------------------------------------------------------- connectivity
     def _build_draft_cfg(payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -1458,6 +2036,38 @@ def create_app(
             )
             if draft_identity != saved_identity:
                 cfg["api_key"] = ""
+
+        # Speech engine draft fields (2.6.0) so previews/tests work before saving.
+        for key in (
+            "tts_engine",
+            "stt_engine",
+            "tts_system_voice",
+            "tts_api_model",
+            "tts_api_voice",
+            "tts_api_format",
+            "stt_api_model",
+            "voice_id",
+            "voice_style",
+            "voice_instruction",
+            "asr_language",
+        ):
+            if key in data and isinstance(data[key], str):
+                cfg[key] = data[key].strip()
+        if "voice_speed" in data:
+            try:
+                cfg["voice_speed"] = max(0.6, min(1.8, float(data["voice_speed"])))
+            except (TypeError, ValueError):
+                pass
+        for prefix in ("tts", "stt"):
+            url_field = f"{prefix}_api_base_url"
+            key_field = f"{prefix}_api_key"
+            if url_field in data:
+                cfg[url_field] = str(data.get(url_field) or "").strip().rstrip("/")
+            draft_speech_key = data.get(key_field)
+            if isinstance(draft_speech_key, str) and draft_speech_key.strip():
+                cfg[key_field] = draft_speech_key.strip()
+            elif str(cfg.get(url_field) or "").rstrip("/") != str(saved.get(url_field) or "").rstrip("/"):
+                cfg[key_field] = ""
         return cfg
 
     def _draft_url_error(cfg: dict[str, Any]) -> str | None:
@@ -1465,6 +2075,63 @@ def create_app(
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             return "请先填写有效的 API Base URL（需以 http:// 或 https:// 开头）。"
         return None
+
+    @app.get("/api/balance")
+    async def api_balance_saved():
+        return await fetch_balance(store.get(), transport=getattr(llm, "transport", None))
+
+    @app.post("/api/balance")
+    async def api_balance_draft(payload: dict[str, Any] | None = Body(default=None)):
+        cfg = _build_draft_cfg(payload)
+        url_err = _draft_url_error(cfg)
+        if url_err:
+            return {
+                "ok": False,
+                "supported": False,
+                "provider": cfg.get("provider"),
+                "balances": [],
+                "message": url_err,
+                "code": "invalid_url",
+                "checked_at": time.time(),
+            }
+        return await fetch_balance(cfg, transport=getattr(llm, "transport", None))
+
+    @app.post("/api/test/tts")
+    async def api_test_tts(payload: dict[str, Any] | None = Body(default=None)):
+        data = payload if isinstance(payload, dict) else {}
+        cfg = _build_draft_cfg(data)
+        text = str(data.get("text") or "你好，这是一段语音合成连接测试。").strip()[:120]
+        try:
+            speed = float(cfg.get("voice_speed", 1.0))
+        except (TypeError, ValueError):
+            speed = 1.0
+        t0 = time.perf_counter()
+        try:
+            audio, media_type = await asyncio.to_thread(tts_api_synthesize, text, cfg, speed)
+            return {
+                "ok": True,
+                "message": f"文本转语音 API 连接成功 · {media_type} · {len(audio) / 1024:.1f} KB",
+                "media_type": media_type,
+                "bytes": len(audio),
+                "elapsed_ms": int(round((time.perf_counter() - t0) * 1000)),
+            }
+        except EngineError as exc:
+            return {"ok": False, "message": str(exc), "code": "tts_api_error"}
+
+    @app.post("/api/test/stt")
+    async def api_test_stt(payload: dict[str, Any] | None = Body(default=None)):
+        cfg = _build_draft_cfg(payload if isinstance(payload, dict) else None)
+        t0 = time.perf_counter()
+        try:
+            text = await asyncio.to_thread(test_stt_api, cfg)
+            return {
+                "ok": True,
+                "message": f"语音识别 API 连接成功 · 用时可忽略（{int(round((time.perf_counter() - t0) * 1000))} ms）",
+                "sample_text": text,
+                "elapsed_ms": int(round((time.perf_counter() - t0) * 1000)),
+            }
+        except EngineError as exc:
+            return {"ok": False, "message": str(exc), "code": "stt_api_error"}
 
     @app.post("/api/test/deepseek")
     @app.post("/api/test/connection")
@@ -1553,6 +2220,52 @@ def create_app(
     async def api_models_saved():
         return await _list_models(None)
 
+    # ------------------------------------------------- external agents / terminal
+    @app.get("/api/agents")
+    async def api_agents():
+        agents = await asyncio.to_thread(detect_agents, False)
+        return {"ok": True, "agents": agents}
+
+    @app.post("/api/agents/detect")
+    async def api_agents_detect():
+        agents = await asyncio.to_thread(detect_agents, True)
+        return {"ok": True, "agents": agents}
+
+    @app.post("/api/agents/test")
+    async def api_agents_test(payload: dict[str, Any] | None = Body(default=None)):
+        data = payload if isinstance(payload, dict) else {}
+        draft = store.get()
+        for key in ("agent_command_custom", "agent_workspace", "agent_engine"):
+            if isinstance(data.get(key), str):
+                draft[key] = data[key].strip()
+        engine = str(data.get("engine") or draft.get("agent_engine") or "").strip()
+        result = await asyncio.to_thread(test_agent_connection, engine, draft)
+        return result
+
+    @app.get("/api/terminal/state")
+    async def api_terminal_state():
+        return {"ok": True, "state": terminal.snapshot(include_output=True)}
+
+    # ---------------------------------------------------- local speech models
+    @app.get("/api/models/local/status")
+    async def api_local_models_status():
+        return model_manager.status()
+
+    @app.post("/api/models/local/download")
+    async def api_local_models_download(payload: dict[str, Any] | None = Body(default=None)):
+        data = payload if isinstance(payload, dict) else {}
+        mode = str(data.get("mode") or "all").strip().lower()
+        try:
+            return await asyncio.to_thread(model_manager.start, mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ModelDownloadError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/models/local/cancel")
+    async def api_local_models_cancel():
+        return await asyncio.to_thread(model_manager.cancel)
+
     # ------------------------------------------------------------ WebSocket
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket):
@@ -1570,6 +2283,7 @@ def create_app(
             custom_store=custom_store,
             memory_store=memory_store,
             persona_store=persona_store,
+            terminal=terminal,
         )
         try:
             while True:
@@ -1612,6 +2326,26 @@ def _default_data_dir() -> Path:
     return Path(__file__).resolve().parent / ".data"
 
 
+def apply_lite_startup_defaults(engine, store: ConfigStore) -> dict[str, Any]:
+    """Lite install without downloaded models: switch unavailable local engines to light ones."""
+    startup_cfg = store.get()
+    if not getattr(engine, "models_optional", False):
+        return startup_cfg
+    lite_patch: dict[str, Any] = {}
+    if not getattr(engine, "tts_available", True) and str(startup_cfg.get("tts_engine") or "breeze") == "breeze":
+        lite_patch["tts_engine"] = "system"
+    if not getattr(engine, "asr_available", True) and str(startup_cfg.get("stt_engine") or "local") == "local":
+        lite_patch["stt_engine"] = "api"
+    if lite_patch:
+        try:
+            store.update(lite_patch)
+            startup_cfg = store.get()
+            logger.info("Lite mode: switched unavailable local engines -> %s", lite_patch)
+        except Exception:
+            logger.exception("Could not apply lite speech defaults")
+    return startup_cfg
+
+
 def _configure_stdio_logging() -> None:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -1638,6 +2372,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--asr-threads", type=int, default=4)
     parser.add_argument("--tts-threads", type=int, default=4)
     parser.add_argument("--tts-cpu", action="store_true", help="Run Breeze TTS 2 on CPU instead of Vulkan")
+    parser.add_argument(
+        "--local-models-optional",
+        action="store_true",
+        help="Lite mode: start without bundled local speech models; they can be downloaded later in Settings",
+    )
     parser.add_argument("--parent-pid", type=int, default=0)
     return parser.parse_args(argv)
 
@@ -1703,6 +2442,7 @@ def main(argv: list[str] | None = None) -> int:
             asr_threads=args.asr_threads,
             tts_threads=args.tts_threads,
             tts_cpu=args.tts_cpu,
+            models_optional=bool(args.local_models_optional),
         )
     except Exception as exc:
         logger.error("Backend failed to initialise: %s", exc)
@@ -1717,7 +2457,8 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("VoiceChat backend %s starting", APP_VERSION)
     logger.info("data_dir=%s", data_dir)
     logger.info("models_dir=%s (runtime=%s)", models_dir, engine.models_dir)
-    logger.info("breeze_dir=%s (runtime=%s)", breeze_dir, engine.breeze_server_path.parent)
+    breeze_runtime = engine.breeze_server_path.parent if engine.breeze_server_path else "未安装（轻量版按需下载）"
+    logger.info("breeze_dir=%s (runtime=%s)", breeze_dir, breeze_runtime)
     logger.info("listening=http://%s:%s token=%s", args.host, args.port, "on" if args.token else "off")
     app = create_app(
         store,
@@ -1729,7 +2470,13 @@ def main(argv: list[str] | None = None) -> int:
         memory_store=memory_store,
         persona_store=persona_store,
     )
-    engine.start_loading()
+    startup_cfg = apply_lite_startup_defaults(engine, store)
+    logger.info(
+        "speech_modes tts=%s stt=%s",
+        startup_cfg.get("tts_engine", "breeze"),
+        startup_cfg.get("stt_engine", "local"),
+    )
+    _configure_engine_modes(engine, startup_cfg)
     try:
         uvicorn.run(
             app,

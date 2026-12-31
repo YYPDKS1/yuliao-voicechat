@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import type { ChatMessage } from '../types';
 import { MessageItem } from './MessageItem';
@@ -46,15 +46,19 @@ export function MessageList({
     setAtBottom(true);
   }, []);
 
-  // Switching conversations always lands at the bottom.
-  useEffect(() => {
+  // Switching conversations always lands at the bottom. Use a layout effect
+  // so the list is already scrolled before the frame is painted (and before a
+  // view-transition snapshot is taken), avoiding a visible jump.
+  useLayoutEffect(() => {
     if (lastConvRef.current !== conversationId) {
       lastConvRef.current = conversationId;
       stickRef.current = true;
       setAtBottom(true);
+      const el = scrollRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
       requestAnimationFrame(() => {
-        const el = scrollRef.current;
-        if (el) el.scrollTop = el.scrollHeight;
+        const frameEl = scrollRef.current;
+        if (frameEl) frameEl.scrollTop = frameEl.scrollHeight;
       });
     }
   }, [conversationId]);

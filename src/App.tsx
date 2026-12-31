@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Brain, FileText, Loader2, PanelLeftOpen, RefreshCw, UserRound } from 'lucide-react';
+import { AlertTriangle, Bot, Brain, FileText, Loader2, PanelLeftOpen, RefreshCw, UserRound } from 'lucide-react';
 import { ApiError, backend } from './lib/backend';
 import { unlockAudio } from './lib/audio';
 import {
@@ -12,14 +12,19 @@ import {
   saveTheme,
 } from './lib/storage';
 import { titleFromText, uid } from './lib/format';
+import { startMotion } from './lib/motion';
+import { applyAppearance, appearanceFromConfig } from './lib/appearance';
+import { agentDisplayName } from './lib/agents';
 import { flattenServerSteps, mergeLiveSearchCall, normalizeAnnotations, webSearchSupported } from './lib/search';
 import { useRecorder } from './hooks/useRecorder';
 import { useCallAudio } from './hooks/useCallAudio';
 import { useSpeech } from './hooks/useSpeech';
 import type {
+  AppearanceSettings,
   ApiProvider,
   BackendConfig,
   ChatMessage,
+  ChatStats,
   ComputerPreview,
   ComputerStep,
   ConfigResponse,
@@ -47,7 +52,37 @@ import { Toasts } from './components/Toasts';
 import { VoiceCallOverlay } from './components/VoiceCallOverlay';
 import { ComputerModeDialog } from './components/ComputerModeDialog';
 import { ComputerDock } from './components/ComputerDock';
+import { TerminalPanel } from './components/TerminalPanel';
 import { Logo } from './components/Logo';
+
+function normalizeChatStats(raw: unknown): ChatStats | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const num = (key: string): number => (typeof r[key] === 'number' && Number.isFinite(r[key] as number) ? (r[key] as number) : 0);
+  const nullableNum = (key: string): number | null =>
+    typeof r[key] === 'number' && Number.isFinite(r[key] as number) ? (r[key] as number) : null;
+  const rate = nullableNum('cache_hit_rate');
+  return {
+    elapsed_ms: num('elapsed_ms'),
+    gen_ms: num('gen_ms'),
+    ttft_ms: nullableNum('ttft_ms'),
+    output_chars: num('output_chars'),
+    output_tokens: num('output_tokens'),
+    tokens_per_sec: num('tokens_per_sec'),
+    speed_source: r.speed_source === 'actual' || r.speed_source === 'estimate' ? r.speed_source : 'none',
+    prompt_tokens: num('prompt_tokens'),
+    completion_tokens: num('completion_tokens'),
+    reasoning_tokens: num('reasoning_tokens'),
+    total_tokens: num('total_tokens'),
+    cache_hit_tokens: num('cache_hit_tokens'),
+    cache_miss_tokens: num('cache_miss_tokens'),
+    cache_total_tokens: num('cache_total_tokens'),
+    cache_hit_rate: rate,
+    has_cache_data: Boolean(r.has_cache_data),
+    rounds: num('rounds'),
+    final: Boolean(r.final),
+  };
+}
 
 function providerForConfig(cfg: BackendConfig | null | undefined, providers?: ApiProvider[]): ApiProvider | undefined {
   if (!cfg) return undefined;
@@ -148,6 +183,7 @@ export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations());
   const [activeId, setActiveId] = useState<string | null>(() => loadActiveId());
   const [theme, setTheme] = useState<Theme>(() => loadTheme());
+  const [appearancePreview, setAppearancePreview] = useState<AppearanceSettings | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [input, setInput] = useState('');
   const [stream, setStream] = useState<InternalStream | null>(null);
@@ -159,6 +195,9 @@ export default function App() {
   const [computerMode, setComputerMode] = useState(false);
   const [computerDialogOpen, setComputerDialogOpen] = useState(false);
   const [computerPreview, setComputerPreview] = useState<ComputerPreview | null>(null);
+
+  // ------------------------------------------------------------ integrated terminal panel (2.8.0)
+  const [terminalOpen, setTerminalOpen] = useState(false);
 
   // ------------------------------------------------------------ immersive voice call
   const [callPhase, setCallPhase] = useState<VoiceCallPhase>('off');
@@ -637,7 +676,7 @@ export default function App() {
     if (callPhaseRef.current !== 'off') return;
     const cfg = configRef.current;
     if (!cfg) return;
-    if (!isApiReady(cfg, configResp?.api_providers)) {
+    if (!cfg.agent_engine && !isApiReady(cfg, configResp?.api_providers)) {
       setKeyError(null);
       setKeyDialogOpen(true);
       return;
@@ -838,7 +877,7 @@ export default function App() {
     }
     const cfg = configRef.current;
     if (!cfg) return false;
-    if (!isApiReady(cfg, configResp?.api_providers)) {
+    if (!cfg.agent_engine && !isApiReady(cfg, configResp?.api_providers)) {
       if (fromCall) return false;
       showToast(`请先配置 ${providerShortName(cfg, configResp?.api_providers)} API Key。`, { tone: 'error' });
       setKeyError(null);
@@ -853,7 +892,7 @@ export default function App() {
     if (recorder.phase !== 'idle') recorder.cancel();
 
     const now = Date.now();
-    const computerUse = computerModeRef.current;
+    const computerUse = computerModeRef.current && !cfg.agent_engine;
     const userMsg: ChatMessage = {
       id: uid('u_'),
       role: 'user',
@@ -867,8 +906,8 @@ export default function App() {
       content: '',
       reasoning: '',
       createdAt: now + 1,
-      model: cfg.model,
-      thinking: cfg.thinking,
+      model: cfg.agent_engine ? agentDisplayName(cfg.agent_engine) : cfg.model,
+      thinking: cfg.agent_engine ? false : cfg.thinking,
       voice: opts?.fromVoice ? true : undefined,
       computer: computerUse ? true : undefined,
       computerSteps: computerUse ? [] : undefined,
@@ -938,7 +977,7 @@ export default function App() {
     }
     const cfg = configRef.current;
     if (!cfg) return;
-    if (!isApiReady(cfg, configResp?.api_providers)) {
+    if (!cfg.agent_engine && !isApiReady(cfg, configResp?.api_providers)) {
       showToast(`请先配置 ${providerShortName(cfg, configResp?.api_providers)} API Key。`, { tone: 'error' });
       setKeyError(null);
       setKeyDialogOpen(true);
@@ -966,15 +1005,15 @@ export default function App() {
     speech.stop();
     if (recorder.phase !== 'idle') recorder.cancel();
     const now = Date.now();
-    const computerUse = computerModeRef.current;
+    const computerUse = computerModeRef.current && !cfg.agent_engine;
     const assistantMsg: ChatMessage = {
       id: uid('a_'),
       role: 'assistant',
       content: '',
       reasoning: '',
       createdAt: now,
-      model: cfg.model,
-      thinking: cfg.thinking,
+      model: cfg.agent_engine ? agentDisplayName(cfg.agent_engine) : cfg.model,
+      thinking: cfg.agent_engine ? false : cfg.thinking,
       computer: computerUse ? true : undefined,
       computerSteps: computerUse ? [] : undefined,
     };
@@ -1183,6 +1222,14 @@ export default function App() {
         }
         break;
       }
+      case 'chat_stats':
+      case 'chat_usage': {
+        const stats = normalizeChatStats(msg.stats);
+        if (stats) {
+          updateMessage(s.convId, s.msgId, (m) => ({ ...m, stats }));
+        }
+        break;
+      }
       case 'chat_delta': {
         const contentDelta = typeof msg.content === 'string' ? msg.content : '';
         const reasoningDelta = typeof msg.reasoning === 'string' ? msg.reasoning : '';
@@ -1234,6 +1281,7 @@ export default function App() {
           typeof msg.reasoning === 'string' && msg.reasoning.length > 0 ? msg.reasoning : s.accumulatedReasoning;
         const finalServerCalls = flattenServerSteps(msg.server_tool_calls);
         const finalAnnotations = normalizeAnnotations(msg.annotations);
+        const finalStats = normalizeChatStats(msg.stats);
         computerBusyRef.current = false;
         setCallSearching('');
         setComputerPreview((prev) => (prev && prev.requestId === s.requestId ? { ...prev, running: false } : prev));
@@ -1243,6 +1291,7 @@ export default function App() {
           reasoning: finalReasoning || undefined,
           webSearchCalls: finalServerCalls.length > 0 ? finalServerCalls : m.webSearchCalls,
           citations: finalAnnotations.length > 0 ? finalAnnotations : finalServerCalls.length > 0 ? [] : m.citations,
+          stats: finalStats ?? m.stats,
           stopped: false,
           error: finalContent.trim()
             ? undefined
@@ -1381,9 +1430,16 @@ export default function App() {
     abortVoiceInput();
     speech.stop();
     finalizeStreamSilently();
-    commitActiveId(null);
+    // Reset non-visual state synchronously: the view-transition callback runs
+    // one frame later and must never clobber text typed in that gap.
     setInput('');
-    window.setTimeout(() => inputRef.current?.focus(), 60);
+    if (activeIdRef.current === null) {
+      // Already on a fresh conversation — nothing to animate.
+      commitActiveId(null);
+    } else {
+      startMotion('chat-zoom', () => commitActiveId(null));
+    }
+    window.setTimeout(() => inputRef.current?.focus(), 80);
   }
 
   function handleSelectConversation(id: string) {
@@ -1392,9 +1448,15 @@ export default function App() {
     abortVoiceInput();
     speech.stop();
     finalizeStreamSilently();
-    commitActiveId(id);
     setInput('');
-    window.setTimeout(() => inputRef.current?.focus(), 60);
+    const list = conversationsRef.current;
+    const fromIndex = list.findIndex((c) => c.id === activeIdRef.current);
+    const toIndex = list.findIndex((c) => c.id === id);
+    // The history list is ordered newest → oldest: moving down (to an older
+    // chat) pans the content one way, moving back up pans it the other way.
+    const kind = fromIndex === -1 || toIndex === -1 ? 'chat-zoom' : toIndex > fromIndex ? 'chat-next' : 'chat-prev';
+    startMotion(kind, () => commitActiveId(id));
+    window.setTimeout(() => inputRef.current?.focus(), 80);
   }
 
   function handleDeleteConversation(id: string) {
@@ -1415,11 +1477,15 @@ export default function App() {
     if (wasActive) abortVoiceInput();
 
     const remaining = list.filter((c) => c.id !== id);
-    commitConversations(() => remaining);
     const fallbackActive = remaining[0]?.id ?? null;
     if (wasActive) {
-      commitActiveId(fallbackActive);
       setInput('');
+      startMotion('chat-zoom', () => {
+        commitConversations(() => remaining);
+        commitActiveId(fallbackActive);
+      });
+    } else {
+      commitConversations(() => remaining);
     }
 
     showToast(`已删除对话「${removed.title || '新对话'}」`, {
@@ -1427,9 +1493,13 @@ export default function App() {
       duration: 6000,
       onAction: () => {
         if (conversationsRef.current.some((c) => c.id === removed.id)) return;
-        commitConversations((prev) => [...prev, removed]);
         if (wasActive && activeIdRef.current === fallbackActive) {
-          commitActiveId(removed.id);
+          startMotion('chat-zoom', () => {
+            commitConversations((prev) => [...prev, removed]);
+            commitActiveId(removed.id);
+          });
+        } else {
+          commitConversations((prev) => [...prev, removed]);
         }
       },
     });
@@ -1440,9 +1510,11 @@ export default function App() {
     abortVoiceInput();
     speech.stop();
     finalizeStreamSilently();
-    commitConversations(() => []);
-    commitActiveId(null);
     setInput('');
+    startMotion('chat-zoom', () => {
+      commitConversations(() => []);
+      commitActiveId(null);
+    });
     clearConversationStorage();
     showToast('已清除全部历史会话');
   }
@@ -1537,6 +1609,14 @@ export default function App() {
   }
 
   function handleToggleComputerModeClick() {
+    const cfg = configRef.current;
+    if (cfg?.agent_engine) {
+      showToast(`已启用 ${agentDisplayName(cfg.agent_engine)}：电脑模式仅在「内置模型」下可用，请先在设置中切回内置模型。`, {
+        tone: 'error',
+        duration: 5000,
+      });
+      return;
+    }
     if (computerModeRef.current) {
       disableComputerMode();
     } else {
@@ -1604,6 +1684,13 @@ export default function App() {
   async function handleToggleWebSearch() {
     const cfg = configRef.current;
     if (!cfg) return;
+    if (cfg.agent_engine) {
+      showToast('外部 Agent 模式下不使用内置联网搜索，如需联网搜索请切回「内置模型」。', {
+        tone: 'error',
+        duration: 4800,
+      });
+      return;
+    }
     if (!webSearchSupported(cfg)) {
       showToast('联网搜索走 DeepSeek 官方通道，仅支持 DeepSeek 官方服务的 deepseek-flash 模型。请在「设置 → 模型与 API」中切换。', {
         tone: 'error',
@@ -1641,13 +1728,18 @@ export default function App() {
     speech.stop();
     setKeyDialogOpen(false);
     setSettingsTab(tab);
-    setSettingsOpen(true);
+    startMotion('settings-open', () => setSettingsOpen(true));
+  }
+
+  function closeSettings() {
+    if (!settingsOpenRef.current) return;
+    startMotion('settings-close', () => setSettingsOpen(false));
   }
 
   function handlePickSuggestion(text: string) {
     const cfg = configRef.current;
     if (!cfg) return;
-    if (!isApiReady(cfg, configResp?.api_providers)) {
+    if (!cfg.agent_engine && !isApiReady(cfg, configResp?.api_providers)) {
       setKeyError(null);
       setKeyDialogOpen(true);
       return;
@@ -1676,7 +1768,8 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     saveTheme(theme);
     window.voiceChat?.setTheme(theme);
-  }, [theme]);
+    applyAppearance(document.documentElement, appearancePreview ?? appearanceFromConfig(configResp?.config), theme);
+  }, [theme, appearancePreview, configResp]);
 
   useEffect(() => {
     saveConversations(conversations);
@@ -1715,7 +1808,7 @@ export default function App() {
         });
         const providerMeta = providerForConfig(cfg.config, cfg.api_providers);
         const needsKey = providerMeta ? providerMeta.key_required : true;
-        if (needsKey && !cfg.config.has_api_key && !keyPromptShownRef.current) {
+        if (needsKey && !cfg.config.has_api_key && !cfg.config.agent_engine && !keyPromptShownRef.current) {
           keyPromptShownRef.current = true;
           setKeyError(null);
           setKeyDialogOpen(true);
@@ -1749,6 +1842,19 @@ export default function App() {
     if (!bridge?.onAbortShortcut) return;
     return bridge.onAbortShortcut(() => abortComputerRef.current());
   }, []);
+
+  // External agent mode (DeepSeek Harness / Codex / Claude ...) replaces the built-in
+  // computer-use & web-search pipeline, so turn computer mode off when it becomes active.
+  useEffect(() => {
+    if (!config?.agent_engine) return;
+    setComputerDialogOpen(false);
+    if (computerMode) {
+      setComputerMode(false);
+      computerModeRef.current = false;
+      showToast(`已启用 ${agentDisplayName(config.agent_engine)}，电脑模式已自动关闭`, { duration: 4200 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config?.agent_engine]);
 
   // Switching to a non-vision model automatically turns computer mode off.
   useEffect(() => {
@@ -1792,40 +1898,66 @@ export default function App() {
     const errText = Object.entries(errs)
       .map(([k, v]) => `${k === 'asr' ? '语音识别' : k === 'tts' ? '语音合成' : k}：${v}`)
       .join('；');
+    const ttsMode = health.engine.tts_mode || 'breeze';
+    const asrMode = health.engine.asr_mode || 'local';
+    const ttsLabel = health.engine.tts_label || (ttsMode === 'breeze' ? 'Breeze TTS 2 本地' : ttsMode === 'system' ? 'Windows 系统语音 · 轻量' : '自定义 TTS API');
+    const asrLabel = health.engine.asr_label || (asrMode === 'local' ? 'SenseVoice 本地' : '自定义语音识别 API');
     if (health.engine.ready) {
       engineStatus = 'ready';
-      engineMessage = 'SenseVoice 语音识别与 Breeze TTS 2 语音合成已就绪，可完全离线使用。';
+      engineMessage =
+        ttsMode === 'breeze' && asrMode === 'local'
+          ? `${asrLabel} 语音识别与 ${ttsLabel} 语音合成已就绪，可完全离线使用。`
+          : `${asrLabel} 与 ${ttsLabel} 已就绪。`;
     } else if (health.engine.asr === 'error' || health.engine.tts === 'error' || Object.keys(errs).length > 0) {
       engineStatus = 'error';
       engineMessage = errText || '语音引擎加载失败，请查看日志。';
     } else {
       engineStatus = 'loading';
-      engineMessage = '正在加载本地语音模型，首次启动约需 1 分钟，之后约 10 秒。';
+      engineMessage =
+        ttsMode === 'breeze' && asrMode === 'local'
+          ? '正在加载本地语音模型，首次启动约需 1 分钟，之后约 10 秒。'
+          : `正在加载本地语音组件（${asrLabel} / ${ttsLabel}）…`;
     }
   }
   const engineNotice = engineStatus === 'error' ? engineMessage : null;
   const engineErrors = health?.engine?.errors || {};
+  const activeTtsMode = health?.engine?.tts_mode || config?.tts_engine || 'breeze';
+  const activeAsrMode = health?.engine?.asr_mode || config?.stt_engine || 'local';
+  const voiceModeHint =
+    activeTtsMode === 'breeze' && activeAsrMode === 'local'
+      ? '语音本地离线'
+      : `${activeAsrMode === 'local' ? 'SenseVoice 本地识别' : 'API 语音识别'} + ${
+          activeTtsMode === 'system' ? 'Windows 系统语音' : activeTtsMode === 'api' ? 'API 语音合成' : 'Breeze TTS 2'
+        }`;
   const currentApiProvider = providerForConfig(config, configResp?.api_providers);
   const aiName = providerShortName(config, configResp?.api_providers);
-  const apiReady = isApiReady(config, configResp?.api_providers);
+  const externalAgentActive = !!config?.agent_engine;
+  const externalAgentName = externalAgentActive ? agentDisplayName(config?.agent_engine) : '';
+  const apiReady = externalAgentActive || isApiReady(config, configResp?.api_providers);
   const apiRequiresKey = currentApiProvider ? currentApiProvider.key_required : true;
-  const callModelLabel =
-    configResp?.model_presets.find((p) => p.model === config?.model && p.thinking === config?.thinking)?.label ||
-    (config?.provider && config.provider !== 'deepseek'
-      ? `${aiName}${config.thinking ? ' · ' + config.model : ''}`
-      : config?.thinking
-        ? 'DeepSeek · 思考'
-        : 'DeepSeek');
+  const callModelLabel = externalAgentActive
+    ? externalAgentName
+    : configResp?.model_presets.find((p) => p.model === config?.model && p.thinking === config?.thinking)?.label ||
+      (config?.provider && config.provider !== 'deepseek'
+        ? `${aiName}${config.thinking ? ' · ' + config.model : ''}`
+        : config?.thinking
+          ? 'DeepSeek · 思考'
+          : 'DeepSeek');
+  const callTtsMode = config?.tts_engine || 'breeze';
   const callStyleName =
-    config?.voice_style && config.voice_style !== 'natural'
+    callTtsMode === 'breeze' && config?.voice_style && config.voice_style !== 'natural'
       ? configResp?.voice_styles?.find((s) => s.id === config.voice_style)?.name || ''
       : '';
   const callVoiceName =
-    (configResp?.custom_voices?.find((v) => v.id === config?.voice_id)?.name ||
-      (config?.voice_instruction?.trim()
-        ? '自定义音色'
-        : configResp?.voices.find((v) => v.id === config?.voice_id)?.name || '默认音色')) +
-    (callStyleName ? ` · ${callStyleName}` : '');
+    callTtsMode === 'system'
+      ? config?.tts_system_voice || 'Windows 系统语音'
+      : callTtsMode === 'api'
+        ? `API 音色 · ${config?.tts_api_voice || 'alloy'}`
+        : (configResp?.custom_voices?.find((v) => v.id === config?.voice_id)?.name ||
+            (config?.voice_instruction?.trim()
+              ? '自定义音色'
+              : configResp?.voices.find((v) => v.id === config?.voice_id)?.name || '默认音色')) +
+          (callStyleName ? ` · ${callStyleName}` : '');
   const activeCallComputer =
     callPhase !== 'off' &&
     computerPreview &&
@@ -1892,6 +2024,15 @@ export default function App() {
   // ------------------------------------------------------------ main render
   return (
     <div className="app">
+      <div className="app-backdrop" aria-hidden="true">
+        <div className="app-backdrop-image" />
+        <div className="app-backdrop-ambient">
+          <i className="app-blob app-blob-a" />
+          <i className="app-blob app-blob-b" />
+          <i className="app-blob app-blob-c" />
+        </div>
+        <div className="app-backdrop-veil" />
+      </div>
       <Sidebar
         collapsed={sidebarCollapsed}
         conversations={conversations}
@@ -1904,7 +2045,7 @@ export default function App() {
         onSelect={handleSelectConversation}
         onDelete={handleDeleteConversation}
         onOpenSettings={() => openSettings('api')}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        onToggleTheme={() => startMotion('theme', () => setTheme((t) => (t === 'light' ? 'dark' : 'light')))}
         onCollapse={() => setSidebarCollapsed(true)}
       />
 
@@ -1931,9 +2072,21 @@ export default function App() {
                 onOpenModelSettings={() => openSettings('api')}
               />
             )}
-            {(customPersonaActive || showMemoryBadge) && (
+            {(externalAgentActive || (!externalAgentActive && (customPersonaActive || showMemoryBadge))) && (
               <div className="topbar-badges">
-                {customPersonaActive && activePersona && (
+                {externalAgentActive && (
+                  <button
+                    type="button"
+                    className="topbar-pill topbar-agent-pill"
+                    data-testid="active-agent-pill"
+                    title={`外部 Agent 模式：${externalAgentName} 接管对话（点击切换）`}
+                    onClick={() => openSettings('agent')}
+                  >
+                    <Bot size={13} strokeWidth={1.8} />
+                    <span>{externalAgentName}</span>
+                  </button>
+                )}
+                {!externalAgentActive && customPersonaActive && activePersona && (
                   <button
                     type="button"
                     className="topbar-pill topbar-persona-pill"
@@ -1945,7 +2098,7 @@ export default function App() {
                     <span>{activePersona.name}</span>
                   </button>
                 )}
-                {showMemoryBadge && (
+                {!externalAgentActive && showMemoryBadge && (
                   <button
                     type="button"
                     className="topbar-pill topbar-memory-pill"
@@ -1960,7 +2113,7 @@ export default function App() {
               </div>
             )}
           </div>
-          <div className="topbar-title" title={activeConversation?.title || '新对话'}>
+          <div className="topbar-title" key={activeId || 'new'} title={activeConversation?.title || '新对话'}>
             {activeConversation?.title || '新对话'}
           </div>
           <div className="topbar-right">
@@ -1979,10 +2132,13 @@ export default function App() {
             <div className="chat-scroll chat-scroll-empty">
               <EmptyState
                 apiReady={apiReady}
-                requiresApiKey={apiRequiresKey}
+                requiresApiKey={!externalAgentActive && apiRequiresKey}
                 providerName={aiName}
+                externalAgentName={externalAgentName || undefined}
                 engineReady={health?.engine?.asr === 'ready'}
                 engineNotice={engineNotice}
+                ttsMode={activeTtsMode as 'breeze' | 'system' | 'api'}
+                asrMode={activeAsrMode as 'local' | 'api'}
                 persona={activePersona}
                 memoryCount={showMemoryBadge ? memoryCount : 0}
                 onOpenApiSettings={() => openSettings('api')}
@@ -2009,6 +2165,8 @@ export default function App() {
           )}
         </div>
 
+        <TerminalPanel visible={terminalOpen} onClose={() => setTerminalOpen(false)} />
+
         <Composer
           value={input}
           onChange={setInput}
@@ -2033,6 +2191,11 @@ export default function App() {
           onCancelRecording={handleCancelRecording}
           inputRef={inputRef}
           aiName={aiName}
+          terminalOpen={terminalOpen}
+          onToggleTerminal={() => setTerminalOpen((open) => !open)}
+          externalAgentActive={externalAgentActive}
+          externalAgentName={externalAgentName}
+          voiceHint={voiceModeHint}
         />
       </div>
 
@@ -2062,7 +2225,7 @@ export default function App() {
         onOpenSettings={() => openSettings('api')}
       />
 
-      {configResp && (
+      {configResp && settingsOpen && (
         <SettingsModal
           open={settingsOpen}
           initialTab={settingsTab}
@@ -2085,8 +2248,9 @@ export default function App() {
           engineErrors={engineErrors}
           theme={theme}
           onThemeChange={setTheme}
-          onClose={() => setSettingsOpen(false)}
+          onClose={closeSettings}
           onSaved={applyConfigResponse}
+          onAppearancePreview={setAppearancePreview}
           onClearHistory={handleClearHistory}
           onOpenDataDir={() => void window.voiceChat?.openDataDir()}
           onOpenLog={() => void window.voiceChat?.openLog()}

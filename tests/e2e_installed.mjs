@@ -747,6 +747,251 @@ async function main() {
     assert.equal(persisted, true);
   });
 
+  await step('安装版 2.6.0：余额查询、实时速度/缓存命中、系统语音轻量配置与 API 语音测试', async () => {
+    await page.locator('.foot-btn').click();
+    await page.waitForSelector('.settings-modal', { timeout: 5000 });
+    await page.locator('.settings-tab', { hasText: '模型与 API' }).click();
+    await page.waitForSelector('[data-testid="balance-card"]', { timeout: 8000 });
+    await page.waitForFunction(
+      () => (document.querySelector('[data-testid="balance-amount"]')?.textContent || '').includes('88.60'),
+      null,
+      { timeout: 8000 },
+    );
+    const balanceText = await page.locator('[data-testid="balance-card"]').innerText();
+    console.log('  installed balance card:', JSON.stringify(balanceText));
+    assert.match(balanceText, /可用余额/);
+    assert.match(balanceText, /¥88\.60/);
+    assert.match(balanceText, /赠送余额 ¥8\.60/);
+    assert.match(balanceText, /充值余额 ¥80\.00/);
+    await page.locator('[data-testid="balance-section"]').scrollIntoViewIfNeeded();
+    await sleep(200);
+    await page.screenshot({ path: path.join(shotDir, 'installed-13-balance.png') });
+    console.log('  screenshot: installed-13-balance.png');
+
+    await page.locator('.settings-tab', { hasText: '语音' }).click();
+    await page.waitForSelector('[data-testid="speech-engine-section"]', { timeout: 5000 });
+    // API TTS / STT draft tests against the mock provider.
+    await page.locator('[data-testid="tts-engine-api"]').click();
+    await page.waitForSelector('[data-testid="tts-api-config"]', { timeout: 4000 });
+    await page.locator('[data-testid="tts-api-config"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-testid="test-tts-api-btn"]').click();
+    await page.waitForSelector('[data-testid="tts-api-test-result"]', { timeout: 10000 });
+    assert.equal(await page.locator('[data-testid="tts-api-test-result"].test-ok').count(), 1);
+    await page.locator('[data-testid="stt-engine-api"]').click();
+    await page.waitForSelector('[data-testid="stt-api-config"]', { timeout: 4000 });
+    await page.locator('[data-testid="stt-api-config"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-testid="test-stt-api-btn"]').click();
+    await page.waitForSelector('[data-testid="stt-api-test-result"]', { timeout: 10000 });
+    assert.equal(await page.locator('[data-testid="stt-api-test-result"].test-ok').count(), 1);
+
+    // One-click lightweight preset: Windows SAPI TTS + local SenseVoice.
+    await page.locator('[data-testid="speech-engine-section"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-testid="lightweight-preset-btn"]').click();
+    await page.waitForSelector('[data-testid="system-tts-config"]', { timeout: 4000 });
+    assert.equal(await page.locator('[data-testid="tts-engine-system"]').getAttribute('aria-checked'), 'true');
+    assert.equal(await page.locator('[data-testid="stt-engine-local"]').getAttribute('aria-checked'), 'true');
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="tts-system-voice"] option').length > 1,
+      null,
+      { timeout: 10000 },
+    );
+    const sysOptions = await page.locator('[data-testid="tts-system-voice"] option').allInnerTexts();
+    assert.ok(sysOptions.some((t) => /Huihui/i.test(t)), JSON.stringify(sysOptions));
+    await page.locator('[data-testid="system-tts-config"]').scrollIntoViewIfNeeded();
+    await sleep(200);
+    await page.screenshot({ path: path.join(shotDir, 'installed-14-system-tts.png') });
+    console.log('  screenshot: installed-14-system-tts.png');
+
+    await page.locator('.settings-foot .btn-primary').click();
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('设置已保存')),
+      null,
+      { timeout: 8000 },
+    );
+    await page.locator('.modal-close-inline').click();
+    await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+
+    const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
+    let health = null;
+    for (let i = 0; i < 30; i += 1) {
+      health = await (await fetch(`${info.baseUrl}/health`)).json();
+      if (health?.engine?.ready && health.engine.tts_mode === 'system' && health.engine.asr_mode === 'local') break;
+      await sleep(250);
+    }
+    console.log('  installed lightweight health:', JSON.stringify(health?.engine));
+    assert.equal(health.engine.ready, true);
+    assert.equal(health.engine.tts_mode, 'system');
+    assert.equal(health.engine.asr_mode, 'local');
+    assert.match(health.engine.tts_label, /Windows/);
+    await page.waitForFunction(
+      () => (document.querySelector('.engine-pill-text')?.textContent || '').includes('就绪'),
+      null,
+      { timeout: 10000 },
+    );
+
+    const before = await page.locator('.msg-user-bubble').count();
+    await page.locator('.composer-input').fill('再简短打个招呼');
+    await page.locator('.composer-input').press('Enter');
+    await page.waitForFunction((n) => document.querySelectorAll('.msg-user-bubble').length > n, before, { timeout: 10000 });
+    await page.waitForFunction(() => !document.querySelector('.send-btn.stop-btn'), null, { timeout: 20000 });
+    const last = page.locator('.msg-assistant').last();
+    await last.locator('[data-testid="msg-stats"]').waitFor({ timeout: 8000 });
+    const statsText = await last.locator('[data-testid="msg-stats"]').innerText();
+    console.log('  installed msg stats:', JSON.stringify(statsText));
+    assert.match(statsText, /输出速度/);
+    assert.match(statsText, /tok\/s/);
+    assert.match(statsText, /60 tokens/);
+    assert.match(statsText, /缓存命中/);
+    assert.match(statsText, /32\/42/);
+    assert.equal(await last.locator('[data-testid="web-search-panel"]').count(), 0);
+    await last.locator('button[title="朗读这条回复"]').click();
+    await page.waitForSelector('.msg-assistant .msg-action-btn.active', { timeout: 10000 });
+    assert.match(await last.locator('.msg-action-btn.active').innerText(), /合成中|停止朗读/);
+    await page.waitForFunction(() => document.querySelectorAll('.msg-action-btn.active').length === 0, null, { timeout: 30000 });
+    await sleep(250);
+    await page.screenshot({ path: path.join(shotDir, 'installed-15-msg-stats.png') });
+    console.log('  screenshot: installed-15-msg-stats.png');
+    assert.equal(await page.locator('.toast-error').count(), 0);
+
+    const stats = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+    assert.ok(stats.tts_requests.length >= 1 && stats.stt_requests.length >= 1, 'API speech test requests missing');
+    assert.ok(stats.tts_requests.some((r) => r.path.includes('/audio/speech')), 'API TTS path missing');
+    assert.ok(stats.stt_requests.some((r) => r.path.includes('/audio/transcriptions')), 'API STT path missing');
+  });
+
+  await step('安装版 2.8.0：外部 Agent 接入（DeepSeek Harness/Codex 预设、自定义命令对话）与内嵌 PowerShell/CMD 终端', async () => {
+    const agentTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-installed-agent-'));
+    const mockAgent = path.join(agentTmp, 'mock_agent.mjs');
+    fs.copyFileSync(path.join(root, 'tests', 'mock_agent.mjs'), mockAgent);
+    const customCmd = `node "${mockAgent}" {prompt}`;
+    await page.locator('.foot-btn').click();
+    await page.waitForSelector('.settings-modal', { timeout: 5000 });
+    await page.waitForSelector('[data-testid="settings-tab-agent"]', { timeout: 4000 });
+    await page.locator('[data-testid="settings-tab-agent"]').click();
+    await page.waitForSelector('[data-testid="agent-settings-section"]', { timeout: 5000 });
+    await page.waitForSelector('[data-testid="agent-card-dsh"]', { timeout: 20000 });
+    await page.waitForSelector('[data-testid="agent-card-codex"]', { timeout: 5000 });
+    const agentSectionText = await page.locator('[data-testid="agent-settings-section"]').innerText();
+    assert.match(agentSectionText, /DeepSeek Harness/);
+    assert.match(agentSectionText, /Codex CLI/);
+    assert.equal(await page.locator('[data-testid="terminal-settings-section"]').count(), 1);
+
+    await page.locator('[data-testid="agent-card-custom"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-testid="agent-card-custom"]').click();
+    await page.waitForSelector('[data-testid="agent-custom-command"]', { timeout: 4000 });
+    await page.locator('[data-testid="agent-custom-command"]').fill(customCmd);
+    await page.locator('[data-testid="agent-workspace-input"]').fill(agentTmp);
+    await page.locator('[data-testid="agent-test-btn"]').click();
+    await page.waitForSelector('[data-testid="agent-test-result"].test-result-ok', { timeout: 15000 });
+    await page.locator('[data-testid="terminal-settings-section"]').scrollIntoViewIfNeeded();
+    await sleep(200);
+    await page.screenshot({ path: path.join(shotDir, 'installed-16-agent-settings.png') });
+    console.log('  screenshot: installed-16-agent-settings.png');
+
+    await page.locator('.settings-foot .btn-primary').click();
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('设置已保存')),
+      null,
+      { timeout: 8000 },
+    );
+    await page.locator('.modal-close-inline').click();
+    await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+
+    await page.waitForSelector('[data-testid="active-agent-pill"]', { timeout: 5000 });
+    assert.match(await page.locator('[data-testid="active-agent-pill"]').innerText(), /自定义 Agent/);
+    await page.waitForSelector('.agent-banner', { timeout: 4000 });
+    assert.match(await page.locator('.composer-input').getAttribute('placeholder'), /自定义 Agent/);
+
+    const beforeAgent = await page.locator('.msg-user-bubble').count();
+    await page.locator('.composer-input').fill('帮我检查当前目录');
+    await page.locator('.composer-input').press('Enter');
+    await page.waitForFunction((n) => document.querySelectorAll('.msg-user-bubble').length > n, beforeAgent, { timeout: 10000 });
+    await page.waitForFunction(
+      () => {
+        const els = document.querySelectorAll('.msg-assistant .markdown-body');
+        const el = els[els.length - 1];
+        return (el?.textContent || '').includes('任务完成');
+      },
+      null,
+      { timeout: 20000 },
+    );
+    await page.waitForFunction(() => !document.querySelector('.send-btn.stop-btn'), null, { timeout: 20000 });
+    const agentReply = await page.locator('.msg-assistant').last().innerText();
+    console.log('  installed external agent reply:', JSON.stringify(agentReply.slice(0, 280)));
+    assert.match(agentReply, /\[外部 Agent\] 收到任务：帮我检查当前目录/);
+    const statsAgent = await (await fetch(`http://127.0.0.1:${mockPort}/stats`)).json();
+    assert.equal(
+      statsAgent.requests.some((r) => String(r.last_user || '').includes('帮我检查当前目录')),
+      false,
+      'external agent chat must bypass the built-in LLM API in installed build',
+    );
+    await sleep(150);
+    await page.screenshot({ path: path.join(shotDir, 'installed-17-agent-chat.png') });
+    console.log('  screenshot: installed-17-agent-chat.png');
+
+    await page.locator('[data-testid="terminal-toggle"]').click();
+    await page.waitForSelector('.terminal-panel[data-open="true"]', { timeout: 4000 });
+    await page.waitForSelector('[data-testid="terminal-input"]', { timeout: 4000 });
+    await page.waitForFunction(
+      () => document.querySelector('.terminal-shell-pill')?.textContent === 'PowerShell',
+      null,
+      { timeout: 6000 },
+    );
+    await page.locator('[data-testid="terminal-input"]').fill('echo 安装版终端中文');
+    await page.locator('[data-testid="terminal-input"]').press('Enter');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.terminal-entry[data-status="success"]').length >= 1,
+      null,
+      { timeout: 15000 },
+    );
+    let termText = await page.locator('.terminal-entry').last().innerText();
+    console.log('  installed terminal PS echo:', JSON.stringify(termText));
+    assert.match(termText, /安装版终端中文/);
+
+    await page.locator('[data-testid="terminal-switch-cmd"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('.terminal-shell-pill')?.textContent === 'CMD',
+      null,
+      { timeout: 10000 },
+    );
+    await sleep(500);
+    await page.locator('[data-testid="terminal-input"]').fill('echo CMD安装版');
+    await page.locator('[data-testid="terminal-input"]').press('Enter');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.terminal-entry[data-status="success"]').length >= 2,
+      null,
+      { timeout: 15000 },
+    );
+    termText = await page.locator('.terminal-entry').last().innerText();
+    console.log('  installed terminal CMD echo:', JSON.stringify(termText));
+    assert.match(termText, /CMD安装版/);
+    await sleep(200);
+    await page.screenshot({ path: path.join(shotDir, 'installed-18-terminal.png') });
+    console.log('  screenshot: installed-18-terminal.png');
+
+    await page.locator('[data-testid="terminal-close"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('.terminal-panel')?.getAttribute('data-open') === 'false',
+      null,
+      { timeout: 3000 },
+    );
+
+    await page.locator('[data-testid="active-agent-pill"]').click();
+    await page.waitForSelector('.settings-modal', { timeout: 5000 });
+    await page.waitForSelector('[data-testid="agent-card-builtin"]', { timeout: 5000 });
+    await page.locator('[data-testid="agent-card-builtin"]').click();
+    await page.locator('.settings-foot .btn-primary').click();
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.toast-text')).some((el) => (el.textContent || '').includes('设置已保存')),
+      null,
+      { timeout: 8000 },
+    );
+    await page.locator('.modal-close-inline').click();
+    await page.waitForSelector('.settings-modal', { state: 'detached', timeout: 4000 });
+    await page.waitForSelector('[data-testid="active-agent-pill"]', { state: 'detached', timeout: 4000 });
+    assert.equal(await page.locator('.agent-banner').count(), 0);
+  });
+
   await step('安装版运行日志与资源校验', async () => {
     const info = await page.evaluate(() => window.voiceChat.getBackendInfo());
     assert.ok(fs.existsSync(info.logPath), `missing log: ${info.logPath}`);

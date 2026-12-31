@@ -125,7 +125,15 @@ def main() -> int:
             return 1
         print("health ready:", json.dumps(health["engine"], ensure_ascii=False))
         print("backend version:", health.get("version"))
-        assert health.get("version") == "2.5.0", health
+        assert health.get("version") == "2.8.0", health
+        assert health["engine"].get("tts_mode") == "breeze", health["engine"]
+        assert health["engine"].get("asr_mode") == "local", health["engine"]
+        r = httpx.get(f"{base}/api/models/local/status", headers=headers, timeout=15)
+        r.raise_for_status()
+        local_models = r.json()
+        print("frozen /api/models/local/status:", json.dumps(local_models.get("installed"), ensure_ascii=False), "bundled=", local_models.get("bundled"))
+        assert local_models.get("bundled") is True and local_models.get("installed", {}).get("all") is True, local_models
+        assert [c.get("id") for c in local_models.get("components", [])] == ["breeze_model", "breeze_runtime", "sensevoice"], local_models
 
         r = httpx.put(
             f"{base}/api/config",
@@ -150,6 +158,64 @@ def main() -> int:
         assert len(cfg_payload.get("personas") or []) >= 5 and cfg_payload.get("persona_limits"), cfg_payload.get("persona_stats")
         assert cfg_payload.get("memories") == [] and cfg_payload.get("memory_limits"), cfg_payload.get("memory_stats")
         assert cfg_payload["config"].get("web_search_enabled") is True
+        assert cfg_payload["config"].get("tts_engine") == "breeze"
+        assert cfg_payload["config"].get("stt_engine") == "local"
+        assert cfg_payload["config"].get("tts_api_model") == "tts-1"
+        assert cfg_payload["config"].get("stt_api_model") == "whisper-1"
+
+        # 2.8.0: external agent catalog and terminal state are bundled in the frozen backend.
+        r = httpx.get(f"{base}/api/agents", headers=headers, timeout=15)
+        r.raise_for_status()
+        agents_payload = r.json()
+        agent_ids = [a.get("id") for a in agents_payload.get("agents", [])]
+        print("frozen /api/agents:", [(a.get("id"), a.get("available")) for a in agents_payload.get("agents", [])])
+        assert agent_ids == ["dsh", "codex", "claude", "gemini", "opencode", "qwen", "custom"], agent_ids
+        r = httpx.get(f"{base}/api/terminal/state", headers=headers, timeout=10)
+        r.raise_for_status()
+        term_state = r.json()
+        assert term_state.get("ok") is True and term_state["state"].get("shell") == "powershell", term_state
+
+        # 2.6.0: balance lookup, Windows SAPI system voices, and API TTS/STT drafts.
+        r = httpx.get(f"{base}/api/balance", headers=headers, timeout=15)
+        r.raise_for_status()
+        balance = r.json()
+        print("frozen /api/balance:", json.dumps(balance, ensure_ascii=False))
+        assert balance.get("ok") is True and balance.get("provider") == "DeepSeek", balance
+        assert balance.get("total_balance") == 88.6 and balance.get("currency") == "CNY", balance
+        assert len(balance.get("balances") or []) == 1, balance
+
+        r = httpx.get(f"{base}/api/voices/system", headers=headers, timeout=20)
+        r.raise_for_status()
+        sys_voices = r.json()
+        print("frozen /api/voices/system:", sys_voices.get("count"), sys_voices.get("default_voice"))
+        assert sys_voices.get("ok") is True and sys_voices.get("count", 0) >= 1, sys_voices
+        assert any("Huihui" in v.get("name", "") for v in sys_voices["voices"]), sys_voices["voices"]
+
+        speech_draft = {
+            "api_key": "sk-frozen-test",
+            "provider": "deepseek",
+            "protocol": "openai",
+            "base_url": f"http://127.0.0.1:{MOCK_PORT}",
+            "tts_engine": "api",
+            "tts_api_model": "tts-1",
+            "tts_api_voice": "alloy",
+            "stt_engine": "api",
+            "stt_api_model": "whisper-1",
+        }
+        mock_before = httpx.get(f"http://127.0.0.1:{MOCK_PORT}/stats", timeout=10).json()
+        r = httpx.post(f"{base}/api/test/tts", headers=headers, json=speech_draft, timeout=20)
+        r.raise_for_status()
+        tts_api_test = r.json()
+        print("frozen /api/test/tts:", tts_api_test)
+        assert tts_api_test.get("ok") is True and tts_api_test.get("bytes", 0) > 1000, tts_api_test
+        r = httpx.post(f"{base}/api/test/stt", headers=headers, json=speech_draft, timeout=20)
+        r.raise_for_status()
+        stt_api_test = r.json()
+        print("frozen /api/test/stt:", stt_api_test)
+        assert stt_api_test.get("ok") is True, stt_api_test
+        mock_after = httpx.get(f"http://127.0.0.1:{MOCK_PORT}/stats", timeout=10).json()
+        assert len(mock_after["tts_requests"]) > len(mock_before["tts_requests"]), mock_after["tts_requests"]
+        assert len(mock_after["stt_requests"]) > len(mock_before["stt_requests"]), mock_after["stt_requests"]
 
         # Global memory + custom persona lifecycle in the frozen backend.
         r = httpx.post(
@@ -334,6 +400,17 @@ def main() -> int:
             final = events[-1]
             print("WS chat events:", kinds, "final content:", final.get("content"))
             assert final.get("type") == "chat_done" and ("语音链路" in final.get("content", "") or "简短回复" in final.get("content", "")), final
+            stats_events = [e for e in events if e.get("type") == "chat_stats"]
+            assert stats_events, kinds
+            final_stats = final.get("stats") or {}
+            print("frozen chat stats:", json.dumps({k: final_stats.get(k) for k in ("tokens_per_sec", "ttft_ms", "completion_tokens", "cache_hit_rate", "has_cache_data", "final")}, ensure_ascii=False))
+            assert final_stats.get("final") is True, final_stats
+            assert final_stats.get("completion_tokens") == 60, final_stats
+            assert final_stats.get("tokens_per_sec", 0) > 0, final_stats
+            assert final_stats.get("has_cache_data") is True, final_stats
+            assert abs(final_stats.get("cache_hit_rate", 0) - 32 / 42) < 0.001, final_stats
+            assert final_stats.get("cache_hit_tokens") == 32 and final_stats.get("cache_total_tokens") == 42, final_stats
+            assert all(e.get("type") != "chat_stats" or e.get("request_id") == "frozen-1" for e in events), stats_events
             mock_stats = httpx.get(f"http://127.0.0.1:{MOCK_PORT}/stats", timeout=10).json()
             injected = [
                 r
@@ -513,8 +590,69 @@ def main() -> int:
                 for r in reversed(stats["requests"])
                 if r.get("computer_prompt") and r.get("tool_count") == 0 and "multi_mouse" in (r.get("tool_names") or [])
             )
-            assert len(mm_req.get("tool_names") or []) == 12, mm_req.get("tool_names")
+            assert len(mm_req.get("tool_names") or []) == 13, mm_req.get("tool_names")
             assert "mouse_channels" in mm_req["tool_names"] and "multi_mouse" in mm_req["tool_names"]
+            assert "terminal_run" in mm_req["tool_names"]
+
+            # 2.8.0: integrated PowerShell terminal through the frozen backend.
+            ws.send(json.dumps({"type": "terminal_exec", "request_id": "frozen-term-1", "command": "echo 冻结终端中文"}))
+            term_events = []
+            deadline_term = time.time() + 20
+            while time.time() < deadline_term:
+                ev = json.loads(ws.recv(timeout=15))
+                term_events.append(ev)
+                if ev.get("type") in ("terminal_done", "terminal_error"):
+                    break
+            out_text = "".join(e.get("text", "") for e in term_events if e.get("type") == "terminal_output")
+            done_ev = next((e for e in term_events if e.get("type") in ("terminal_done", "terminal_error")), None)
+            print("frozen terminal events:", [e.get("type") for e in term_events], "done:", done_ev)
+            assert done_ev and done_ev.get("type") == "terminal_done" and done_ev.get("status") == "success", done_ev
+            assert "冻结终端中文" in out_text, out_text
+
+        # 2.6.0 lightweight mode: switch to Windows SAPI TTS + API STT without
+        # loading Breeze; /health updates modes and both speech paths work.
+        r = httpx.put(f"{base}/api/config", headers=headers, json={"tts_engine": "system", "stt_engine": "api"}, timeout=15)
+        r.raise_for_status()
+        light_cfg = r.json()["config"]
+        assert light_cfg["tts_engine"] == "system" and light_cfg["stt_engine"] == "api", light_cfg
+        health_light = httpx.get(f"{base}/health", timeout=10).json()
+        print("lightweight health:", json.dumps(health_light["engine"], ensure_ascii=False))
+        assert health_light["engine"].get("ready") is True, health_light["engine"]
+        assert health_light["engine"].get("tts_mode") == "system" and health_light["engine"].get("asr_mode") == "api", health_light["engine"]
+        assert "Windows" in health_light["engine"].get("tts_label", ""), health_light["engine"]
+
+        t0 = time.time()
+        r = httpx.post(f"{base}/api/tts", headers=headers, json={"text": "你好，这是 Windows 轻量系统语音测试。"}, timeout=30)
+        r.raise_for_status()
+        print(f"system TTS ({time.time() - t0:.2f}s): {len(r.content)} bytes, type={r.headers.get('content-type')}")
+        assert r.content[:4] == b"RIFF" and len(r.content) > 10000, len(r.content)
+        assert "audio/wav" in r.headers.get("content-type", ""), r.headers.get("content-type")
+
+        r = httpx.post(f"{base}/api/asr", headers=headers, json={"wav_base64": base64.b64encode(wav_bytes).decode()}, timeout=30)
+        r.raise_for_status()
+        asr_api = r.json()
+        print("API STT:", json.dumps(asr_api, ensure_ascii=False))
+        assert asr_api.get("engine") == "api" and "API 语音识别测试" in asr_api.get("text", ""), asr_api
+
+        # Draft previews: API TTS and system TTS do not require saving config.
+        r = httpx.post(
+            f"{base}/api/tts",
+            headers=headers,
+            json={"text": "API 语音草稿试听。", "draft": {"tts_engine": "api"}},
+            timeout=20,
+        )
+        r.raise_for_status()
+        assert r.content[:4] == b"RIFF" and "audio/wav" in r.headers.get("content-type", ""), r.headers.get("content-type")
+        r = httpx.post(
+            f"{base}/api/tts",
+            headers=headers,
+            json={"text": "系统语音草稿试听。", "draft": {"tts_engine": "system"}},
+            timeout=30,
+        )
+        r.raise_for_status()
+        assert r.content[:4] == b"RIFF" and len(r.content) > 10000, len(r.content)
+        assert "audio/wav" in r.headers.get("content-type", ""), r.headers.get("content-type")
+        print("lightweight mode OK: system TTS + API STT + draft previews")
 
         # Deleting the active persona falls back to default; memories clear cleanly.
         r = httpx.delete(f"{base}/api/personas/{frozen_persona_id}", headers=headers, timeout=10)

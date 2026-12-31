@@ -5,6 +5,8 @@ import {
   AlertCircle,
   Check,
   Copy,
+  Database,
+  Gauge,
   Globe,
   Loader2,
   Monitor,
@@ -14,8 +16,9 @@ import {
   Sparkles,
   Square,
   Volume2,
+  Zap,
 } from 'lucide-react';
-import type { ChatMessage, WebSearchCall } from '../types';
+import type { ChatMessage, ChatStats, WebSearchCall } from '../types';
 import { modelDisplayName, formatClock } from '../lib/format';
 import {
   buildCitationView,
@@ -93,6 +96,23 @@ function settingsHelpful(code?: string): boolean {
       'web_search_unsupported',
     ].includes(code)
   );
+}
+
+function formatSpeed(stats: ChatStats): string {
+  if (stats.tokens_per_sec <= 0) return '—';
+  const value = stats.tokens_per_sec >= 100 ? Math.round(stats.tokens_per_sec).toString() : stats.tokens_per_sec.toFixed(1);
+  return `${stats.speed_source === 'estimate' && !stats.final ? '≈ ' : ''}${value} tok/s`;
+}
+
+function formatCacheRate(stats: ChatStats): string {
+  if (!stats.has_cache_data || stats.cache_hit_rate === null) return '—';
+  const pct = stats.cache_hit_rate * 100;
+  return `${pct >= 99.95 ? '100' : pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)}%`;
+}
+
+function formatTtft(ms: number | null): string {
+  if (ms === null) return '—';
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`;
 }
 
 export function MessageItem({
@@ -386,6 +406,58 @@ export function MessageItem({
             <span className="typing-dots"><i /><i /><i /></span>
           </div>
         )}
+
+        {message.stats &&
+          (streaming
+            ? message.stats.output_tokens > 0 || message.stats.output_chars > 0 || message.stats.elapsed_ms > 0
+            : true) && (
+            <div
+              className={`msg-stats${streaming ? ' is-live' : ''}`}
+              data-testid={streaming ? 'msg-stats-live' : 'msg-stats'}
+              title={
+                message.stats.prompt_tokens > 0 || message.stats.completion_tokens > 0
+                  ? `输入 ${message.stats.prompt_tokens} tokens · 输出 ${message.stats.completion_tokens} tokens · 推理 ${message.stats.reasoning_tokens} tokens`
+                  : '实时统计当前 API 的输出速度与提示词缓存命中情况'
+              }
+            >
+              <span className="msg-stat">
+                <Zap size={13} strokeWidth={1.8} />
+                <span>输出速度</span>
+                <strong>{formatSpeed(message.stats)}</strong>
+              </span>
+              {streaming ? (
+                <span className="msg-stat">
+                  <Gauge size={13} strokeWidth={1.8} />
+                  <span>首字</span>
+                  <strong>{formatTtft(message.stats.ttft_ms)}</strong>
+                </span>
+              ) : (
+                <span className="msg-stat">
+                  <span>输出</span>
+                  <strong>{message.stats.output_tokens} tokens</strong>
+                </span>
+              )}
+              <span className="msg-stat msg-stat-cache">
+                <Database size={13} strokeWidth={1.8} />
+                <span>缓存命中</span>
+                <strong>
+                  {message.stats.has_cache_data
+                    ? formatCacheRate(message.stats)
+                    : streaming
+                      ? '检测中'
+                      : '—'}
+                </strong>
+                {message.stats.has_cache_data && message.stats.cache_total_tokens > 0 && (
+                  <em>
+                    {message.stats.cache_hit_tokens}/{message.stats.cache_total_tokens}
+                  </em>
+                )}
+              </span>
+              {streaming && message.stats.speed_source === 'estimate' && (
+                <span className="msg-stat-note">流式估算中</span>
+              )}
+            </div>
+          )}
 
         {message.stopped && !message.error && (
           <div className="msg-stopped">已停止生成{message.content ? '，以上为已输出的内容' : ''}</div>

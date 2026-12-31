@@ -1,0 +1,289 @@
+﻿<!doctype html>
+<html lang="zh-CN" class="no-js" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>电脑模式 — 语聊 VoiceChat</title>
+  <meta name="description" content="语聊 VoiceChat 的电脑模式：AI 看见屏幕并替你操作电脑；13 个电脑工具、最多 40 路多鼠标并发、透明桌面浮层，以及应用自带的持久 PowerShell / CMD 终端。">
+  <meta name="theme-color" content="#06060a">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:site_name" content="语聊 VoiceChat">
+  <meta property="og:title" content="电脑模式 — 语聊 VoiceChat">
+  <meta property="og:description" content="看见屏幕，也替你动手。13 个电脑工具、40 路多鼠标并发与持久终端。">
+  <meta property="og:url" content="https://yypdks1.github.io/yuliao-voicechat/computer.html">
+  <meta property="og:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/computer-running.png">
+  <link rel="canonical" href="https://yypdks1.github.io/yuliao-voicechat/computer.html">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/site.css">
+  <script>
+    (function () {
+      var r = document.documentElement;
+      r.classList.remove('no-js');
+      try {
+        var t = localStorage.getItem('vc-theme');
+        if (t === 'light' || t === 'dark') r.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" data-header>
+    <div class="nav-shell">
+      <a class="brand" href="index.html" aria-label="语聊 VoiceChat 首页">
+        <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+        <span class="brand-cn">语聊</span>
+        <span class="brand-en">VoiceChat</span>
+      </a>
+      <nav class="primary-nav" aria-label="主导航">
+        <a href="index.html">首页</a>
+        <a href="ai.html">AI 能力</a>
+        <a href="voice.html">声音</a>
+        <a href="computer.html" aria-current="page">电脑模式</a>
+        <a href="appearance.html">外观</a>
+        <a href="download.html">下载</a>
+      </nav>
+      <div class="nav-tools">
+        <button class="icon-button" type="button" data-theme-toggle aria-label="切换到浅色主题">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+        </button>
+        <a class="nav-repo" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener" aria-label="在 GitHub 查看源码">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.39.97.1-.75.4-1.27.73-1.56-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.07 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.5 3.17-1.18 3.17-1.18.63 1.6.23 2.77.11 3.07.75.81 1.2 1.84 1.2 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.05.78 2.12v3.14c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <button class="icon-button menu-button" type="button" data-menu-toggle aria-label="打开导航菜单" aria-expanded="false" aria-controls="mobile-menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobile-menu" data-mobile-menu aria-hidden="true" inert>
+      <nav aria-label="移动端导航">
+        <a href="index.html">首页 <span>01</span></a>
+        <a href="ai.html">AI 能力 <span>02</span></a>
+        <a href="voice.html">声音 <span>03</span></a>
+        <a href="computer.html" aria-current="page">电脑模式 <span>04</span></a>
+        <a href="appearance.html">外观 <span>05</span></a>
+        <a href="download.html">下载 <span>06</span></a>
+        <a href="changelog.html">更新日志 <span>07</span></a>
+      </nav>
+      <div class="mobile-menu-foot">
+        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.8.0 <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-ghost btn-block" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="container page-hero-grid">
+        <div class="page-hero-copy" data-stagger>
+          <p class="kicker reveal"><span>03</span> 电脑模式</p>
+          <h1 class="reveal">看见屏幕，<br><span class="grad-text">也替你动手。</span></h1>
+          <p class="lead reveal">开启电脑模式后，语聊会截取当前屏幕交给 AI 判断；每执行一步操作就重新截图，直到完成任务并用自然语言总结结果。13 个工具、40 路多鼠标并发，还有内置终端。</p>
+          <div class="jump-links reveal">
+            <a href="#tools">13 个工具</a>
+            <a href="#mice">40 路多鼠标</a>
+            <a href="#terminal">持久终端</a>
+            <a href="#safety">安全边界</a>
+          </div>
+          <div class="hero-actions reveal">
+            <a class="btn btn-primary" href="download.html">下载体验 <span class="arr" aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" href="voice.html">上一章 · 声音</a>
+          </div>
+        </div>
+        <div class="page-hero-visual reveal" style="--d:120ms">
+          <div class="stack">
+            <figure class="shot stack-main">
+              <img data-camera src="assets/screenshots/computer-running.png" width="1180" height="820" alt="电脑模式运行中：右下角浮层显示最新屏幕截图、当前步骤与停止按钮。" loading="eager" fetchpriority="high" decoding="async">
+              <figcaption>电脑模式：正在查看屏幕</figcaption>
+            </figure>
+            <figure class="shot stack-aside">
+              <img src="assets/screenshots/computer-done.png" width="1180" height="820" alt="电脑模式任务完成：聊天回复中展示电脑操作步骤面板并总结结果。" loading="eager" decoding="async">
+              <figcaption>任务完成</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="tools">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="kicker"><span>13 Tools</span> 电脑工具</p>
+          <h2>13 个工具，<br>像一只手一样自然。</h2>
+          <p class="section-lede">从截屏、点击、输入，到并发鼠标与终端命令。每一步操作都会自动重新截图，让模型看见结果再决定下一步；最多 30 步后总结。</p>
+        </header>
+
+        <div class="tool-grid">
+          <article class="tool"><span class="t-code">screenshot</span><span class="t-name">重新截图</span><p class="t-desc">重新截取当前显示器，或切换到指定显示器。</p></article>
+          <article class="tool"><span class="t-code">mouse_click</span><span class="t-name">鼠标点击</span><p class="t-desc">左 / 右 / 中键、双击、三击，支持指定主/子鼠标。</p></article>
+          <article class="tool"><span class="t-code">mouse_drag</span><span class="t-name">鼠标拖动</span><p class="t-desc">按住并拖动到目标位置，可指定鼠标通道。</p></article>
+          <article class="tool"><span class="t-code">mouse_scroll</span><span class="t-name">滚轮滚动</span><p class="t-desc">在指定位置滚动页面或列表。</p></article>
+          <article class="tool"><span class="t-code">multi_mouse</span><span class="t-name">多鼠标并发</span><p class="t-desc">一次并发执行最多 40 个 move / click / drag / scroll。</p></article>
+          <article class="tool"><span class="t-code">mouse_channels</span><span class="t-name">鼠标通道</span><p class="t-desc">查看、配置或重置 40 路主/子鼠标通道。</p></article>
+          <article class="tool"><span class="t-code">type_text</span><span class="t-name">输入文字</span><p class="t-desc">直接注入中英文、数字、符号与换行。</p></article>
+          <article class="tool"><span class="t-code">press_key</span><span class="t-name">快捷键</span><p class="t-desc">单键与组合键，如 ctrl+c、alt+tab、win+r。</p></article>
+          <article class="tool"><span class="t-code">list_windows</span><span class="t-name">窗口列表</span><p class="t-desc">列出当前可见窗口，找到要操作的目标。</p></article>
+          <article class="tool"><span class="t-code">focus_window</span><span class="t-name">切换窗口</span><p class="t-desc">把目标窗口切到前台。</p></article>
+          <article class="tool"><span class="t-code">launch_app</span><span class="t-name">启动应用</span><p class="t-desc">打开应用、文件、网址与系统设置。</p></article>
+          <article class="tool"><span class="t-code">wait</span><span class="t-name">等待</span><p class="t-desc">等待界面响应或加载完成。</p></article>
+          <article class="tool"><span class="t-badge">2.8.0</span><span class="t-code">terminal_run</span><span class="t-name">终端命令</span><p class="t-desc">执行命令，返回退出码、耗时与输出；可在设置中单独关闭。</p></article>
+        </div>
+        <p class="fineprint reveal" style="margin-top: 18px">截图会发送到你配置的模型服务接口用于识别界面；开启前请先关闭屏幕上的密码、验证码等敏感内容。</p>
+      </div>
+    </section>
+
+    <section class="section section--soft" id="mice">
+      <div class="container split split--flip">
+        <div class="split-copy reveal">
+          <p class="kicker"><span>2.2.0</span> 多鼠标并发</p>
+          <h2>一只主鼠标，<br>外加 39 只虚拟子鼠标。</h2>
+          <p class="lead">电脑模式最多支持 40 路鼠标通道：1 个主鼠标驱动系统真实光标，最多 39 个虚拟子鼠标各有独立坐标、颜色与标签，可以同时移动、点击、拖动与滚动。</p>
+          <ul class="checks">
+            <li><code>multi_mouse</code> 一次提交最多 40 个动作，并发执行 move / click / drag / scroll</li>
+            <li><code>mouse_channels</code> 查看、配置（0–39 路）或重置全部通道</li>
+            <li>桌面透明穿透浮层与右下角实时预览同步显示彩色指针和标签</li>
+            <li>子鼠标操作不会抢走主鼠标；取消任务时中断移动、释放按键并清空状态</li>
+            <li>多显示器与高 DPI 缩放自动换算，截图不会出现浮层自身</li>
+          </ul>
+        </div>
+        <div class="split-visual reveal">
+          <figure class="shot">
+            <img data-camera src="assets/screenshots/multi-mouse.png" width="1180" height="820" alt="多鼠标并发实时预览：主鼠标与四个彩色子鼠标指针同时出现在截图上，浮层显示主 1 + 子 4 / 40 路。" loading="lazy" decoding="async">
+            <figcaption>实时预览「主 1 + 子 4 / 40 路」</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="terminal">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="kicker"><span>2.8.0</span> 内置终端</p>
+          <h2>持久终端，<br>手动与 AI 共用。</h2>
+          <p class="section-lede">输入框工具栏的终端按钮会打开内嵌面板，支持 PowerShell 与 CMD 一键切换。会话持久，cd 与环境变量保持；命令历史、停止命令、清空与刷新都在手边。</p>
+        </header>
+
+        <div class="split">
+          <div class="split-copy reveal">
+            <p class="kicker"><span>Terminal</span> 你的命令行，就在对话里</p>
+            <h2>不必离开语聊，<br>也能直接敲命令。</h2>
+            <ul class="checks">
+              <li>PowerShell 与 CMD 一键切换，启动目录跟随当前设置</li>
+              <li>会话持久：cd 与临时环境变量在多次命令间保留</li>
+              <li>命令历史 ↑ / ↓，Enter 运行，Shift+Enter 换行</li>
+              <li>停止当前命令（含子进程）、清空输出、刷新会话</li>
+              <li>PowerShell 默认 UTF-8，CMD 使用 GBK 兼容中文输出</li>
+            </ul>
+            <div class="terminal-banner">
+              <span class="tag">AI 权限提示</span>
+              <span>电脑模式下，AI 也可以通过 <code>terminal_run</code> 执行命令。命令以当前用户权限在本机运行；如在「Agent 与终端」中关闭「允许 AI 使用终端」，该工具将被禁用。</span>
+            </div>
+          </div>
+          <div class="split-visual reveal">
+            <div class="stack">
+              <figure class="shot stack-main">
+                <img data-camera src="assets/screenshots/terminal-ps.png" width="1180" height="820" alt="应用内嵌 PowerShell 终端：显示 cd 与 pwd 命令输出，并带有命令输入框。" loading="lazy" decoding="async">
+                <figcaption>内嵌 PowerShell 终端</figcaption>
+              </figure>
+              <figure class="shot stack-aside">
+                <img src="assets/screenshots/terminal-cmd.png" width="1180" height="820" alt="应用内嵌 CMD 终端：显示中文输出与命令历史。" loading="lazy" decoding="async">
+                <figcaption>CMD · 中文兼容</figcaption>
+              </figure>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--soft" id="safety">
+      <div class="container">
+        <header class="section-head section-head--center reveal">
+          <p class="kicker"><span>Safety</span> 安全边界</p>
+          <h2>它能做的很多，<br>但每一步都由你说了算。</h2>
+          <p class="section-lede">能力越强，越需要清晰的边界。电脑模式从开启到结束，都保持可见、可控、可停止。</p>
+        </header>
+
+        <div class="safety-grid" data-stagger>
+          <article class="safety reveal">
+            <span class="s-num">01 / CONFIRM</span>
+            <h3>开启前确认</h3>
+            <p>电脑模式会先说明「会看屏幕、会操作鼠标键盘、可随时停止」，确认后才开启。删除、发送、付款、改密码等敏感操作会先向你确认。</p>
+          </article>
+          <article class="safety reveal">
+            <span class="s-num">02 / OBSERVE</span>
+            <h3>过程实时可见</h3>
+            <p>右下角浮层显示最新截图缩略图、当前步骤、步骤计数与停止按钮；回复中保留可折叠的「电脑操作」面板，记录每一步耗时与失败原因。</p>
+          </article>
+          <article class="safety reveal">
+            <span class="s-num">03 / STOP</span>
+            <h3>随时紧急停止</h3>
+            <p>任何时刻都可以点停止、按 Esc，或在任意窗口按全局快捷键 <code>Ctrl + Alt + Esc</code> 立即取消任务，并释放鼠标按键与修饰键，避免卡键。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="next-wrap">
+      <div class="container">
+        <a class="next-link reveal" href="appearance.html">
+          <div class="next-copy">
+            <span class="next-label">下一章 · 04</span>
+            <span class="next-title">外观：你的语聊，长成你的样子。</span>
+            <span class="next-sub">5 种 UI 风格、6 套整体配色、自定义背景与毛玻璃材质。</span>
+          </div>
+          <span class="next-arrow" aria-hidden="true">→</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-lead">
+          <a class="brand" href="index.html" aria-label="语聊 VoiceChat 首页">
+            <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+            <span class="brand-cn">语聊</span>
+            <span class="brand-en">VoiceChat</span>
+          </a>
+          <p class="footer-big">把 AI，<br><em class="serif">放进桌面。</em></p>
+          <p class="footer-note">一款安静、快速，可以把语音、屏幕、电脑和整个工作流交给 AI 的 Windows 应用。</p>
+        </div>
+        <div class="footer-cols">
+          <div class="footer-col">
+            <p class="footer-col-title">产品</p>
+            <a href="ai.html">AI 能力</a>
+            <a href="voice.html">声音</a>
+            <a href="computer.html">电脑模式</a>
+            <a href="appearance.html">外观</a>
+          </div>
+          <div class="footer-col">
+            <p class="footer-col-title">资源</p>
+            <a href="download.html">下载与安装</a>
+            <a href="changelog.html">更新日志</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat#readme" target="_blank" rel="noopener">使用说明</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat/releases" target="_blank" rel="noopener">全部 Releases</a>
+          </div>
+          <div class="footer-col">
+            <p class="footer-col-title">连接</p>
+            <a href="index.html#contact">加开发者微信</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat/issues" target="_blank" rel="noopener">问题反馈</a>
+            <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">获取 API Key</a>
+          </div>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <p>© 2026–2027 VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可</p>
+        <p>v2.8.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

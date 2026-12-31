@@ -22,7 +22,12 @@ from providers import (
     public_providers,
 )
 
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.8.0"
+
+TTS_ENGINES = ("breeze", "system", "api")
+STT_ENGINES = ("local", "api")
+TTS_API_FORMATS = ("wav", "mp3")
+SECRET_CONFIG_KEYS = ("api_key", "tts_api_key", "stt_api_key")
 
 CUSTOM_VOICE_ID_PATTERN = r"^custom_[0-9a-f]{10}$"
 
@@ -251,9 +256,68 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "memory_enabled": True,
     "memory_auto_capture": True,
     "web_search_enabled": True,
+    # Speech engine routing (2.6.0): local high-quality Breeze / lightweight
+    # Windows SAPI / OpenAI-compatible API for TTS; local SenseVoice / API for STT.
+    "tts_engine": "breeze",
+    "tts_system_voice": "",
+    "tts_api_base_url": "",
+    "tts_api_key": "",
+    "tts_api_model": "tts-1",
+    "tts_api_voice": "alloy",
+    "tts_api_format": "wav",
+    "stt_engine": "local",
+    "stt_api_base_url": "",
+    "stt_api_key": "",
+    "stt_api_model": "whisper-1",
+    # Appearance customization (2.7.0): custom background image, blur / dim,
+    # frosted or liquid glass materials, accent + overall tone + UI style.
+    "appearance_bg_image": "",
+    "appearance_bg_blur": 10.0,
+    "appearance_bg_dim": 20.0,
+    "appearance_glass_mode": "off",
+    "appearance_glass_strength": 60.0,
+    "appearance_accent": "",
+    "appearance_palette": "mono",
+    "appearance_tone": "#5b8def",
+    "appearance_ui_style": "minimal",
+    # External agent CLI + built-in terminal (2.8.0).
+    "agent_engine": "",
+    "agent_workspace": "",
+    "agent_command_custom": "",
+    "agent_timeout_sec": 600,
+    "terminal_shell": "powershell",
+    "terminal_cwd": "",
+    "terminal_ai_enabled": True,
+    "terminal_timeout_sec": 120,
 }
 
+ALLOWED_AGENT_ENGINES = ("", "codex", "dsh", "claude", "gemini", "opencode", "qwen", "custom")
+ALLOWED_TERMINAL_SHELLS = ("powershell", "cmd")
+
 ALLOWED_LANGUAGES = ("auto", "zh", "en", "ja", "ko", "yue")
+ALLOWED_GLASS_MODES = ("off", "frosted", "liquid")
+ALLOWED_APPEARANCE_PALETTES = ("mono", "warm", "cool", "forest", "sakura", "violet", "custom")
+ALLOWED_UI_STYLES = ("minimal", "soft", "sharp", "editorial", "neon")
+APPEARANCE_BG_MAX_CHARS = 4_000_000
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_APPEARANCE_BG_RE = re.compile(r"^data:image/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\r\n]+$")
+
+
+def _valid_hex_color(value: Any) -> str:
+    if isinstance(value, str) and _HEX_COLOR_RE.match(value.strip()):
+        return value.strip().lower()
+    return ""
+
+
+def _valid_bg_image(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text or len(text) > APPEARANCE_BG_MAX_CHARS:
+        return ""
+    if not _APPEARANCE_BG_RE.match(text):
+        return ""
+    return text
 VOICE_BY_ID = {v["id"]: v for v in VOICES}
 VOICE_STYLE_BY_ID = {s["id"]: s for s in VOICE_STYLES}
 
@@ -464,6 +528,62 @@ class ConfigStore:
         out["asr_language"] = lang if lang in ALLOWED_LANGUAGES else "auto"
         if self._persona_allowed(cfg.get("persona_id")):
             out["persona_id"] = cfg["persona_id"]
+        for secret in SECRET_CONFIG_KEYS:
+            raw_secret = cfg.get(secret, "")
+            out[secret] = raw_secret.strip() if isinstance(raw_secret, str) else ""
+        tts_engine = cfg.get("tts_engine", out["tts_engine"])
+        out["tts_engine"] = tts_engine if tts_engine in TTS_ENGINES else "breeze"
+        stt_engine = cfg.get("stt_engine", out["stt_engine"])
+        out["stt_engine"] = stt_engine if stt_engine in STT_ENGINES else "local"
+        for key in ("tts_system_voice", "tts_api_base_url", "tts_api_model", "tts_api_voice", "stt_api_base_url", "stt_api_model"):
+            raw_val = cfg.get(key, out[key])
+            if isinstance(raw_val, str):
+                text = raw_val.strip()
+                if key.endswith("_base_url"):
+                    text = text.rstrip("/")
+                    parsed = urlparse(text)
+                    out[key] = text[:300] if (not text or (parsed.scheme in ("http", "https") and parsed.netloc)) else ""
+                elif key == "tts_system_voice":
+                    out[key] = text[:120]
+                else:
+                    out[key] = text[:100]
+        fmt = cfg.get("tts_api_format", out["tts_api_format"])
+        out["tts_api_format"] = fmt if fmt in TTS_API_FORMATS else "wav"
+        out["appearance_bg_image"] = _valid_bg_image(cfg.get("appearance_bg_image"))
+        for key, low, high in (
+            ("appearance_bg_blur", 0.0, 40.0),
+            ("appearance_bg_dim", 0.0, 80.0),
+            ("appearance_glass_strength", 0.0, 100.0),
+        ):
+            try:
+                out[key] = _clamp(float(cfg.get(key, out[key])), low, high)
+            except (TypeError, ValueError):
+                pass
+        glass_mode = cfg.get("appearance_glass_mode", out["appearance_glass_mode"])
+        out["appearance_glass_mode"] = glass_mode if glass_mode in ALLOWED_GLASS_MODES else "off"
+        out["appearance_accent"] = _valid_hex_color(cfg.get("appearance_accent"))
+        palette = cfg.get("appearance_palette", out["appearance_palette"])
+        out["appearance_palette"] = palette if palette in ALLOWED_APPEARANCE_PALETTES else "mono"
+        out["appearance_tone"] = _valid_hex_color(cfg.get("appearance_tone")) or str(DEFAULT_CONFIG["appearance_tone"])
+        ui_style = cfg.get("appearance_ui_style", out["appearance_ui_style"])
+        out["appearance_ui_style"] = ui_style if ui_style in ALLOWED_UI_STYLES else "minimal"
+        agent_engine = cfg.get("agent_engine", out["agent_engine"])
+        out["agent_engine"] = agent_engine if agent_engine in ALLOWED_AGENT_ENGINES else ""
+        for key, limit in (
+            ("agent_workspace", 500),
+            ("agent_command_custom", 1000),
+            ("terminal_cwd", 500),
+        ):
+            raw_val = cfg.get(key, out[key])
+            out[key] = raw_val.strip()[:limit] if isinstance(raw_val, str) else out[key]
+        terminal_shell = cfg.get("terminal_shell", out["terminal_shell"])
+        out["terminal_shell"] = terminal_shell if terminal_shell in ALLOWED_TERMINAL_SHELLS else "powershell"
+        out["terminal_ai_enabled"] = bool(cfg.get("terminal_ai_enabled", out["terminal_ai_enabled"]))
+        for key, low, high in (("agent_timeout_sec", 15, 7200), ("terminal_timeout_sec", 5, 1800)):
+            try:
+                out[key] = int(_clamp(float(cfg.get(key, out[key])), float(low), float(high)))
+            except (TypeError, ValueError):
+                pass
         return out
 
     def _validate_patch(self, patch: dict[str, Any]) -> dict[str, Any]:
@@ -545,6 +665,136 @@ class ConfigStore:
             if not self._persona_allowed(patch["persona_id"]):
                 raise ConfigError("未知的人设")
             clean["persona_id"] = patch["persona_id"]
+        if "tts_engine" in patch:
+            if patch["tts_engine"] not in TTS_ENGINES:
+                raise ConfigError("语音合成引擎只支持 breeze、system 或 api")
+            clean["tts_engine"] = patch["tts_engine"]
+        if "stt_engine" in patch:
+            if patch["stt_engine"] not in STT_ENGINES:
+                raise ConfigError("语音识别引擎只支持 local 或 api")
+            clean["stt_engine"] = patch["stt_engine"]
+        if "tts_api_format" in patch:
+            if patch["tts_api_format"] not in TTS_API_FORMATS:
+                raise ConfigError("语音合成 API 格式只支持 wav 或 mp3")
+            clean["tts_api_format"] = patch["tts_api_format"]
+        for prefix in ("tts", "stt"):
+            key_field = f"{prefix}_api_key"
+            if patch.get(f"clear_{key_field}") is True:
+                clean[key_field] = ""
+            if key_field in patch:
+                key_val = patch[key_field]
+                if not isinstance(key_val, str):
+                    raise ConfigError("语音 API Key 必须是字符串")
+                key_val = key_val.strip()
+                if key_val:
+                    clean[key_field] = key_val
+            url_field = f"{prefix}_api_base_url"
+            if url_field in patch:
+                url = str(patch[url_field] or "").strip().rstrip("/")
+                if url:
+                    parsed = urlparse(url)
+                    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                        raise ConfigError("语音 API 地址需以 http:// 或 https:// 开头，或留空复用对话 API")
+                clean[url_field] = url[:300]
+        if "tts_system_voice" in patch:
+            if not isinstance(patch["tts_system_voice"], str):
+                raise ConfigError("系统音色名称必须是字符串")
+            clean["tts_system_voice"] = patch["tts_system_voice"].strip()[:120]
+        if "tts_api_model" in patch:
+            if not isinstance(patch["tts_api_model"], str):
+                raise ConfigError("TTS 模型名称必须是字符串")
+            clean["tts_api_model"] = patch["tts_api_model"].strip()[:100]
+        if "tts_api_voice" in patch:
+            if not isinstance(patch["tts_api_voice"], str):
+                raise ConfigError("TTS 音色名称必须是字符串")
+            clean["tts_api_voice"] = patch["tts_api_voice"].strip()[:100]
+        if "stt_api_model" in patch:
+            if not isinstance(patch["stt_api_model"], str):
+                raise ConfigError("语音识别模型名称必须是字符串")
+            clean["stt_api_model"] = patch["stt_api_model"].strip()[:100]
+        if "appearance_bg_image" in patch:
+            raw_img = patch["appearance_bg_image"]
+            if not isinstance(raw_img, str):
+                raise ConfigError("背景图片格式不正确")
+            if raw_img.strip():
+                img = _valid_bg_image(raw_img)
+                if not img:
+                    raise ConfigError("背景图片格式不支持或文件过大（请使用 JPG / PNG / WebP，最大约 3MB）")
+                clean["appearance_bg_image"] = img
+            else:
+                clean["appearance_bg_image"] = ""
+        for key, label in (("appearance_bg_blur", "背景模糊"), ("appearance_bg_dim", "背景暗化"), ("appearance_glass_strength", "玻璃强度")):
+            if key in patch:
+                try:
+                    value = float(patch[key])
+                except (TypeError, ValueError) as exc:
+                    raise ConfigError(f"{label}必须是数字") from exc
+                limits = {"appearance_bg_blur": (0.0, 40.0), "appearance_bg_dim": (0.0, 80.0), "appearance_glass_strength": (0.0, 100.0)}[key]
+                clean[key] = _clamp(value, limits[0], limits[1])
+        if "appearance_glass_mode" in patch:
+            if patch["appearance_glass_mode"] not in ALLOWED_GLASS_MODES:
+                raise ConfigError("界面材质只支持 off、frosted 或 liquid")
+            clean["appearance_glass_mode"] = patch["appearance_glass_mode"]
+        if "appearance_accent" in patch:
+            raw_accent = patch["appearance_accent"]
+            if raw_accent in (None, ""):
+                clean["appearance_accent"] = ""
+            elif isinstance(raw_accent, str) and _valid_hex_color(raw_accent):
+                clean["appearance_accent"] = _valid_hex_color(raw_accent)
+            else:
+                raise ConfigError("强调色需为 #RRGGBB 格式")
+        if "appearance_palette" in patch:
+            if patch["appearance_palette"] not in ALLOWED_APPEARANCE_PALETTES:
+                raise ConfigError("不支持的配色方案")
+            clean["appearance_palette"] = patch["appearance_palette"]
+        if "appearance_tone" in patch:
+            if not isinstance(patch["appearance_tone"], str) or not _valid_hex_color(patch["appearance_tone"]):
+                raise ConfigError("整体色调需为 #RRGGBB 格式")
+            clean["appearance_tone"] = _valid_hex_color(patch["appearance_tone"])
+        if "appearance_ui_style" in patch:
+            if patch["appearance_ui_style"] not in ALLOWED_UI_STYLES:
+                raise ConfigError("不支持的界面风格")
+            clean["appearance_ui_style"] = patch["appearance_ui_style"]
+        if "agent_engine" in patch:
+            engine = patch["agent_engine"]
+            if not isinstance(engine, str) or engine not in ALLOWED_AGENT_ENGINES:
+                raise ConfigError("不支持的 Agent 引擎")
+            clean["agent_engine"] = engine
+        for key, label, limit in (
+            ("agent_workspace", "Agent 工作目录", 500),
+            ("agent_command_custom", "自定义 Agent 命令", 1000),
+            ("terminal_cwd", "终端启动目录", 500),
+        ):
+            if key in patch:
+                val = patch[key]
+                if val is None:
+                    val = ""
+                if not isinstance(val, str):
+                    raise ConfigError(f"{label}必须是字符串")
+                if "\x00" in val:
+                    raise ConfigError(f"{label}包含非法字符")
+                stripped = val.strip()
+                if len(stripped) > limit:
+                    raise ConfigError(f"{label}过长（最多 {limit} 个字符）")
+                clean[key] = stripped
+        if "terminal_shell" in patch:
+            if patch["terminal_shell"] not in ALLOWED_TERMINAL_SHELLS:
+                raise ConfigError("终端类型只支持 powershell 或 cmd")
+            clean["terminal_shell"] = patch["terminal_shell"]
+        if "terminal_ai_enabled" in patch:
+            clean["terminal_ai_enabled"] = bool(patch["terminal_ai_enabled"])
+        for key, label, low, high in (
+            ("terminal_timeout_sec", "终端命令超时", 5, 1800),
+            ("agent_timeout_sec", "外部 Agent 超时", 15, 7200),
+        ):
+            if key in patch:
+                if isinstance(patch[key], bool):
+                    raise ConfigError(f"{label}必须是数字")
+                try:
+                    value = int(float(patch[key]))
+                except (TypeError, ValueError) as exc:
+                    raise ConfigError(f"{label}必须是数字") from exc
+                clean[key] = max(low, min(high, value))
         return clean
 
     # --------------------------------------------------------------- public
@@ -554,10 +804,11 @@ class ConfigStore:
 
     def public(self) -> dict[str, Any]:
         with self._lock:
-            cfg = {k: copy.deepcopy(v) for k, v in self._config.items() if k != "api_key"}
-            key = self._config.get("api_key", "")
-            cfg["has_api_key"] = bool(key)
-            cfg["api_key_hint"] = ("••••" + key[-4:]) if len(key) >= 4 else ("已保存" if key else "")
+            cfg = {k: copy.deepcopy(v) for k, v in self._config.items() if k not in SECRET_CONFIG_KEYS}
+            for secret in SECRET_CONFIG_KEYS:
+                value = self._config.get(secret, "")
+                cfg[f"has_{secret}"] = bool(value)
+                cfg[f"{secret}_hint"] = ("••••" + value[-4:]) if len(value) >= 4 else ("已保存" if value else "")
             return cfg
 
     def response(self) -> dict[str, Any]:
@@ -593,6 +844,15 @@ class ConfigStore:
             if endpoint_changed and "api_key" not in clean and patch.get("clear_api_key") is not True:
                 # Never silently reuse an API key belonging to another endpoint.
                 clean["api_key"] = ""
+            for prefix in ("tts", "stt"):
+                key_field = f"{prefix}_api_key"
+                url_field = f"{prefix}_api_base_url"
+                if url_field in clean:
+                    old_url = str(old.get(url_field) or "").rstrip("/")
+                    new_url = str(clean.get(url_field) or "").rstrip("/")
+                    if new_url != old_url and key_field not in clean and patch.get(f"clear_{key_field}") is not True:
+                        # Endpoint changed (including reset to reuse chat API): drop the old dedicated key.
+                        clean[key_field] = ""
             self._config.update(clean)
             self._config = self._validate_full(self._config)
             self._save_locked()

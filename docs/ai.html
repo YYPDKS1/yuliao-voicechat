@@ -1,0 +1,367 @@
+﻿<!doctype html>
+<html lang="zh-CN" class="no-js" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 能力 — 语聊 VoiceChat</title>
+  <meta name="description" content="语聊 VoiceChat 的 AI 能力：24+ 服务商与自定义 API、DeepSeek 官方联网搜索与引用来源、全局长期记忆、自定义人设、API 余额与用量、DeepSeek Harness / Codex / Claude Code 等外部 Agent 接入。">
+  <meta name="theme-color" content="#06060a">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:site_name" content="语聊 VoiceChat">
+  <meta property="og:title" content="AI 能力 — 语聊 VoiceChat">
+  <meta property="og:description" content="不绑定一家服务商，模型、联网搜索、记忆、人设、Agent 与成本洞察都在一个界面里。">
+  <meta property="og:url" content="https://yypdks1.github.io/yuliao-voicechat/ai.html">
+  <meta property="og:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/web-search.png">
+  <link rel="canonical" href="https://yypdks1.github.io/yuliao-voicechat/ai.html">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/site.css">
+  <script>
+    (function () {
+      var r = document.documentElement;
+      r.classList.remove('no-js');
+      try {
+        var t = localStorage.getItem('vc-theme');
+        if (t === 'light' || t === 'dark') r.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" data-header>
+    <div class="nav-shell">
+      <a class="brand" href="index.html" aria-label="语聊 VoiceChat 首页">
+        <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+        <span class="brand-cn">语聊</span>
+        <span class="brand-en">VoiceChat</span>
+      </a>
+      <nav class="primary-nav" aria-label="主导航">
+        <a href="index.html">首页</a>
+        <a href="ai.html" aria-current="page">AI 能力</a>
+        <a href="voice.html">声音</a>
+        <a href="computer.html">电脑模式</a>
+        <a href="appearance.html">外观</a>
+        <a href="download.html">下载</a>
+      </nav>
+      <div class="nav-tools">
+        <button class="icon-button" type="button" data-theme-toggle aria-label="切换到浅色主题">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+        </button>
+        <a class="nav-repo" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener" aria-label="在 GitHub 查看源码">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.39.97.1-.75.4-1.27.73-1.56-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.07 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.5 3.17-1.18 3.17-1.18.63 1.6.23 2.77.11 3.07.75.81 1.2 1.84 1.2 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.05.78 2.12v3.14c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <button class="icon-button menu-button" type="button" data-menu-toggle aria-label="打开导航菜单" aria-expanded="false" aria-controls="mobile-menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobile-menu" data-mobile-menu aria-hidden="true" inert>
+      <nav aria-label="移动端导航">
+        <a href="index.html">首页 <span>01</span></a>
+        <a href="ai.html" aria-current="page">AI 能力 <span>02</span></a>
+        <a href="voice.html">声音 <span>03</span></a>
+        <a href="computer.html">电脑模式 <span>04</span></a>
+        <a href="appearance.html">外观 <span>05</span></a>
+        <a href="download.html">下载 <span>06</span></a>
+        <a href="changelog.html">更新日志 <span>07</span></a>
+      </nav>
+      <div class="mobile-menu-foot">
+        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.8.0 <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-ghost btn-block" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="container page-hero-grid">
+        <div class="page-hero-copy" data-stagger>
+          <p class="kicker reveal"><span>01</span> AI 能力</p>
+          <h1 class="reveal">不止对话，<br><span class="grad-text">是一套 AI 工作台。</span></h1>
+          <p class="lead reveal">从选择模型到搜索、记忆、Agent 与成本洞察，把 AI 能力收进一个安静、统一、可以信赖的界面里。</p>
+          <div class="jump-links reveal">
+            <a href="#providers">24+ 服务商</a>
+            <a href="#search">联网搜索</a>
+            <a href="#memory">记忆与人设</a>
+            <a href="#agents">外部 Agent</a>
+            <a href="#usage">余额与速度</a>
+          </div>
+          <div class="hero-actions reveal">
+            <a class="btn btn-primary" href="download.html">下载体验 <span class="arr" aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" href="voice.html">下一章 · 声音</a>
+          </div>
+        </div>
+        <div class="page-hero-visual reveal" style="--d:120ms">
+          <div class="stack">
+            <figure class="shot stack-main">
+              <img data-camera src="assets/screenshots/persona-memory.png" width="1180" height="820" alt="语聊设置中的人设与记忆页面：五套内置人设卡片与当前人设选择。" loading="eager" fetchpriority="high" decoding="async">
+              <figcaption>人设与记忆：让每一轮对话都认得你</figcaption>
+            </figure>
+            <figure class="shot stack-aside">
+              <img src="assets/screenshots/agent-settings.png" width="1180" height="820" alt="语聊 Agent 与终端设置：可选择 DeepSeek Harness、Codex CLI、Claude Code 等外部 Agent。" loading="eager" decoding="async">
+              <figcaption>Agent 与终端</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="providers">
+      <div class="container split">
+        <div class="split-copy reveal">
+          <p class="kicker"><span>Models</span> 多服务商与自定义 API</p>
+          <h2>不绑定一家，<br>模型由你选择。</h2>
+          <p class="lead">内置 24+ 家 AI 服务商，覆盖 OpenAI 兼容与 Anthropic 原生协议；也可以填写任意 Base URL，接入 Ollama、LM Studio 或 vLLM。旧版配置自动迁移，切换服务商时旧 Key 不会串用。</p>
+          <ul class="checks">
+            <li>OpenAI 兼容与 Anthropic 原生 Messages 两种协议</li>
+            <li>自动获取模型列表，失败时回退常用模型，也可手动输入</li>
+            <li>用当前草稿测试连接，不必先保存</li>
+            <li>Ollama / LM Studio / vLLM 与免鉴权接口可留空 Key</li>
+          </ul>
+        </div>
+        <div class="split-visual reveal">
+          <div class="provider-board">
+            <div class="provider-board-head">
+              <span class="board-dot" aria-hidden="true"></span>
+              <strong>API 服务商</strong>
+              <span class="board-tag">OpenAI 兼容 · Anthropic 原生</span>
+            </div>
+            <ul class="provider-cloud" aria-label="内置服务商">
+              <li>DeepSeek</li><li>OpenAI</li><li>Anthropic Claude</li><li>Google Gemini</li>
+              <li>xAI Grok</li><li>Groq</li><li>OpenRouter</li><li>Together AI</li>
+              <li>Fireworks AI</li><li>DeepInfra</li><li>Mistral AI</li><li>Perplexity</li>
+              <li>硅基流动 SiliconFlow</li><li>阿里云百炼</li><li>月之暗面 Kimi</li><li>智谱 BigModel</li>
+              <li>火山方舟 · 豆包</li><li>百度智能云千帆</li><li>腾讯混元</li><li>MiniMax</li>
+              <li>讯飞星火</li><li>阶跃星辰</li><li>零一万物</li><li>百川智能</li>
+              <li>Ollama</li><li>LM Studio</li><li>vLLM</li><li class="is-accent">自定义 API</li>
+            </ul>
+            <div class="protocol-row">
+              <div class="protocol">
+                <span class="mono">POST /chat/completions</span>
+                <strong>OpenAI 兼容</strong>
+                <p>覆盖绝大多数服务商、中转与自建接口，流式文本、思考与工具调用一并支持。</p>
+              </div>
+              <div class="protocol">
+                <span class="mono">POST /v1/messages</span>
+                <strong>Anthropic 原生</strong>
+                <p>原生 Messages 协议，支持流式思考与工具调用，电脑模式同样可用。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--soft" id="search">
+      <div class="container split split--flip">
+        <div class="split-copy reveal">
+          <p class="kicker"><span>Search</span> 联网搜索</p>
+          <h2>该搜的时候，<br>它会自己去查。</h2>
+          <p class="lead">只走 DeepSeek 官方通道：模型按需决定是否调用 <code>deepseek_web_search</code>，开启深度思考后自动进入深度思考搜索。过程实时可见，回答带内联引用与可点击的参考来源。</p>
+          <ul class="checks">
+            <li>不靠关键词触发，普通闲聊直接回答</li>
+            <li>深度思考搜索：多步搜索、打开网页、页内查找，最多约 20 次工具调用</li>
+            <li>引用按位置标注，下方展示来源卡片与摘要</li>
+            <li>电脑模式与后台记忆提炼不启用搜索；仅 DeepSeek 官方 <code>deepseek-flash</code> 生效</li>
+          </ul>
+        </div>
+        <div class="split-visual reveal">
+          <figure class="shot">
+            <img data-camera src="assets/screenshots/web-search.png" width="1180" height="820" alt="联网搜索界面：消息中的联网搜索面板、正文引用角标与参考来源卡片。" loading="lazy" decoding="async">
+            <figcaption>联网搜索：1 次搜索 · 2 个来源 · 内联引用</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="memory">
+      <div class="container">
+        <div class="split">
+          <div class="split-copy reveal">
+            <p class="kicker"><span>Memory &amp; Persona</span> 记忆与人设</p>
+            <h2>它会记得你，<br>也能成为你设定的样子。</h2>
+            <p class="lead">普通聊天结束后，应用会在后台把值得长期保留的信息提炼进 <code>memory/MEMORY.md</code>；在聊天里说「记住：……」则会立即写入。选择一个内置人设，或者用 <code>SOUL.md</code> 亲手写下只属于你的角色。</p>
+            <ul class="checks">
+              <li>自动提炼 + 显式记住；分类、去重、置顶、搜索、编辑与清空</li>
+              <li>每轮文字对话、语音通话与电脑模式都会带上相关记忆</li>
+              <li>5 套内置人设只读保留，也可复制修改；自定义最多 50 个</li>
+              <li>记忆、人设与镜像文件全部只保存在本机</li>
+            </ul>
+          </div>
+          <div class="split-visual reveal">
+            <figure class="shot">
+              <img data-camera src="assets/screenshots/memory-list.png" width="1180" height="820" alt="全局记忆管理：启用开关、添加记忆、分类筛选、置顶与删除操作。" loading="lazy" decoding="async">
+              <figcaption>全局长期记忆：自动提炼，也可手动管理</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div class="persona-row" data-stagger>
+          <article class="persona reveal">
+            <span class="persona-name">语聊助手</span>
+            <span class="persona-role">默认 · 干净可靠</span>
+            <p>不加额外人设，只遵守你在系统提示词里写下的规则。</p>
+          </article>
+          <article class="persona reveal">
+            <span class="persona-name">晚晚</span>
+            <span class="persona-role">成熟御姐 · 从容陪伴</span>
+            <p>成熟、笃定、略带宠溺的御姐，说话从容不迫，偶尔轻轻调侃。</p>
+          </article>
+          <article class="persona reveal">
+            <span class="persona-name">南栀</span>
+            <span class="persona-role">温柔治愈 · 深夜电台</span>
+            <p>安静、耐心、会共情的倾听者，适合疲惫时聊天和睡前陪伴。</p>
+          </article>
+          <article class="persona reveal">
+            <span class="persona-name">小满</span>
+            <span class="persona-role">元气活泼 · 话痨搭子</span>
+            <p>活泼、俏皮、积极，像随时能接住你梗的熟悉朋友。</p>
+          </article>
+          <article class="persona reveal">
+            <span class="persona-name">书言</span>
+            <span class="persona-role">儒雅理性 · 先结论后要点</span>
+            <p>逻辑清晰、克制高效的理性顾问，适合拆解问题与做决策。</p>
+          </article>
+          <article class="persona persona--custom reveal">
+            <span class="persona-name">自定义人设</span>
+            <span class="persona-role">SOUL.md · 由你撰写</span>
+            <p>名字、性格、说话方式、边界与开场白，全部由你定义。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--soft" id="agents">
+      <div class="container">
+        <header class="section-head section-head--center reveal">
+          <p class="kicker"><span>2.8.0</span> 外部 Agent 接入</p>
+          <h2>让专业 Agent，<br>接管这一轮。</h2>
+          <p class="section-lede">在「设置 → Agent 与终端」里选择本机已安装的 CLI。语聊负责语音、字幕与对话界面，Agent 直接在你的电脑上读文件、跑命令、完成任务。</p>
+        </header>
+
+        <div class="agent-strip reveal" aria-label="支持的 Agent">
+          <span class="agent-pill"><span class="idx">01</span><b>DeepSeek Harness</b> · dsh</span>
+          <span class="agent-pill"><span class="idx">02</span><b>Codex CLI</b></span>
+          <span class="agent-pill"><span class="idx">03</span><b>Claude Code</b></span>
+          <span class="agent-pill"><span class="idx">04</span><b>Gemini CLI</b></span>
+          <span class="agent-pill"><span class="idx">05</span><b>OpenCode</b></span>
+          <span class="agent-pill"><span class="idx">06</span><b>Qwen Code</b></span>
+          <span class="agent-pill"><span class="idx">07</span><b>自定义 Agent</b></span>
+        </div>
+
+        <div class="split" style="margin-top: 36px">
+          <div class="split-copy reveal">
+            <p class="kicker"><span>Agent mode</span> 对话即任务</p>
+            <h2>把语聊，变成<br>Agent 的前端。</h2>
+            <p class="lead">每条消息会启动本机 Agent 无头子进程，流式输出直接显示在聊天里。可以设置工作目录、自定义命令与执行超时，也能先用「测试连接」确认命令可用。</p>
+            <ul class="checks">
+              <li>自动探测 PATH 与常见包管理器目录，显示版本与安装命令</li>
+              <li>按当前服务商复用 API Key，自动注入对应环境变量</li>
+              <li>语音输入与本地朗读仍然可用，Agent 接管对话生成</li>
+              <li>启用期间电脑模式与联网搜索自动暂停，切回内置模型即恢复</li>
+            </ul>
+            <p class="fineprint">需要本机已安装对应 CLI；dsh 需要 Node.js 24.9+。Agent 拥有本机权限，请在了解其能力后使用。</p>
+          </div>
+          <div class="split-visual reveal">
+            <figure class="shot">
+              <img data-camera src="assets/screenshots/agent-mode.png" width="1180" height="820" alt="外部 Agent 模式：顶栏显示自定义 Agent，输入框提示外部 Agent 正在接管对话。" loading="lazy" decoding="async">
+              <figcaption>外部 Agent 模式：自定义 Agent 正在接管对话</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="usage">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="kicker"><span>Usage</span> 余额与用量</p>
+          <h2>每一分消耗，<br>都看得见。</h2>
+          <p class="section-lede">不需要再去控制台猜余额。设置页会按当前草稿查询余额；每条回复下方，输出速度、首字延迟与缓存命中率一目了然。</p>
+        </header>
+
+        <div class="bento">
+          <article class="bento-card span-7 reveal">
+            <figure class="shot">
+              <img data-camera src="assets/screenshots/api-balance.png" width="1180" height="820" alt="API 余额卡片：显示可用余额、赠送与充值余额、账户状态与更新时间。" loading="lazy" decoding="async">
+              <figcaption>API 余额：按当前表单草稿查询</figcaption>
+            </figure>
+            <h3>先看余额，再开始对话。</h3>
+            <p>内置 DeepSeek 官方、OpenRouter、Moonshot、硅基流动余额适配，对其他 OpenAI 兼容接口会依次尝试常见端点；不支持或 Key 无效时会给出明确的中文原因。</p>
+          </article>
+          <article class="bento-card span-5 reveal">
+            <figure class="shot">
+              <img data-camera src="assets/screenshots/msg-stats.png" width="1180" height="820" alt="每条助手回复下方的统计条：输出速度、输出 tokens 与缓存命中率。" loading="lazy" decoding="async">
+              <figcaption>输出速度 · tokens · 缓存命中</figcaption>
+            </figure>
+            <h3>速度与缓存，实时可见。</h3>
+            <p>流式生成时就显示 tok/s 与首字延迟；完成后给出缓存命中率与命中 / 总数。速度按真实活跃生成时间计算，不会把等待算进去。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="next-wrap">
+      <div class="container">
+        <a class="next-link reveal" href="voice.html">
+          <div class="next-copy">
+            <span class="next-label">下一章 · 02</span>
+            <span class="next-title">声音：让 AI 有温度，也有速度。</span>
+            <span class="next-sub">沉浸式语音通话、12 种音色、7 种风格与本地参考音频克隆。</span>
+          </div>
+          <span class="next-arrow" aria-hidden="true">→</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-lead">
+          <a class="brand" href="index.html" aria-label="语聊 VoiceChat 首页">
+            <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+            <span class="brand-cn">语聊</span>
+            <span class="brand-en">VoiceChat</span>
+          </a>
+          <p class="footer-big">把 AI，<br><em class="serif">放进桌面。</em></p>
+          <p class="footer-note">一款安静、快速，可以把语音、屏幕、电脑和整个工作流交给 AI 的 Windows 应用。</p>
+        </div>
+        <div class="footer-cols">
+          <div class="footer-col">
+            <p class="footer-col-title">产品</p>
+            <a href="ai.html">AI 能力</a>
+            <a href="voice.html">声音</a>
+            <a href="computer.html">电脑模式</a>
+            <a href="appearance.html">外观</a>
+          </div>
+          <div class="footer-col">
+            <p class="footer-col-title">资源</p>
+            <a href="download.html">下载与安装</a>
+            <a href="changelog.html">更新日志</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat#readme" target="_blank" rel="noopener">使用说明</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat/releases" target="_blank" rel="noopener">全部 Releases</a>
+          </div>
+          <div class="footer-col">
+            <p class="footer-col-title">连接</p>
+            <a href="index.html#contact">加开发者微信</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat/issues" target="_blank" rel="noopener">问题反馈</a>
+            <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">获取 API Key</a>
+          </div>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <p>© 2026–2027 VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可</p>
+        <p>v2.8.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

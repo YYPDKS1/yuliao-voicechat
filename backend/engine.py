@@ -44,6 +44,12 @@ BREEZE_SAMPLE_RATE = 24000
 BREEZE_READY_TIMEOUT = 180.0
 TTS_TEXT_LIMIT = 2400
 
+# Lite installer: the app ships without local speech models so it stays small.
+# Components can be downloaded later (one click in Settings -> Voice), and local
+# engines report `unavailable` with an actionable message until then.
+LITE_ASR_MISSING_MSG = "未下载本地 SenseVoice 模型：可在「设置 → 语音 → 本地模型」一键下载，或改用 API 语音识别"
+LITE_TTS_MISSING_MSG = "未下载本地 Breeze TTS 2 模型：可在「设置 → 语音 → 本地模型」一键下载，或继续使用 Windows 系统语音 / API 语音合成"
+
 # A voice-design model drifts in timbre from request to request, especially when a
 # streamed reply is split into several TTS requests.  Each distinct base voice
 # instruction is therefore rendered once into a saved Breeze voice (an "anchor")
@@ -250,24 +256,54 @@ class SpeechEngine:
         asr_threads: int = 4,
         tts_threads: int = 4,
         tts_cpu: bool = False,
+        models_optional: bool = False,
     ):
+        self.models_optional = bool(models_optional)
         self.raw_models_dir = Path(models_dir)
         self.raw_breeze_dir = Path(breeze_dir) if breeze_dir else Path(__file__).resolve().parent / "breeze"
-        self.models_dir = ensure_ascii_models_dir(self.raw_models_dir)
-        self.asr_dir = self._locate_asr_dir()
-        self.tts_model_path = self._locate_tts_model()
-        self.breeze_server_path = self._locate_breeze_server()
+        self.lite = False
+        self.asr_dir: Path | None = None
+        self.tts_model_path: Path | None = None
+        self.breeze_server_path: Path | None = None
+        self.asr_available = False
+        self.tts_available = False
+        self._local_missing: dict[str, str] = {}
+        if self.models_optional:
+            # A lite install has no bundled assets: create empty target folders so
+            # the ASCII junction exists and downloads can land there later.
+            try:
+                self.raw_models_dir.mkdir(parents=True, exist_ok=True)
+                self.raw_breeze_dir.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                logger.warning("Could not create local model dirs: %s", exc)
+            self.models_dir = ensure_ascii_models_dir(self.raw_models_dir)
+            self._refresh_local_paths(raise_on_error=False)
+        else:
+            self.models_dir = ensure_ascii_models_dir(self.raw_models_dir)
+            self.asr_dir = self._locate_asr_dir()
+            self.tts_model_path = self._locate_tts_model()
+            self.breeze_server_path = self._locate_breeze_server()
+            self.asr_available = True
+            self.tts_available = True
         self.breeze_voices_dir = _prepare_ascii_base() / "breeze-voices"
         self.breeze_voices_dir.mkdir(parents=True, exist_ok=True)
         self.asr_threads = max(1, int(asr_threads))
         self.tts_threads = max(1, int(tts_threads))
         self.tts_cpu = bool(tts_cpu) or os.environ.get("VOICECHAT_BREEZE_CPU") == "1"
 
-        self.asr_state = "loading"
-        self.tts_state = "loading"
+        self.asr_state = "loading" if self.asr_available else "unavailable"
+        self.tts_state = "loading" if self.tts_available else "unavailable"
         self.errors: dict[str, str] = {}
+        if not self.asr_available:
+            self.errors["asr"] = self._local_missing.get("asr") or LITE_ASR_MISSING_MSG
+        if not self.tts_available:
+            self.errors["tts"] = self._local_missing.get("tts") or LITE_TTS_MISSING_MSG
         self._asr_event = threading.Event()
         self._tts_event = threading.Event()
+        if not self.asr_available:
+            self._asr_event.set()
+        if not self.tts_available:
+            self._tts_event.set()
         self._asr_lock = threading.Lock()
         self._tts_lock = threading.Lock()
         self._proc_lock = threading.Lock()
@@ -280,6 +316,11 @@ class SpeechEngine:
         self._closed = False
         self._started = False
         self._start_lock = threading.Lock()
+        self._asr_loading = False
+        self._tts_loading = False
+        self._asr_gen = 0
+        self._tts_gen = 0
+        self._tts_enabled = True
         atexit.register(self.close)
 
     # ------------------------------------------------------------ locating
@@ -313,6 +354,76 @@ class SpeechEngine:
                 raise EngineError(f"Breeze TTS 2 本地运行时文件不完整：缺少 {required.name}")
         return server
 
+    def _refresh_local_paths(self, raise_on_error: bool = True) -> bool:
+        """(Re)locate optional local model assets. Returns True when both ASR and TTS are present."""
+        missing: dict[str, str] = {}
+        asr_dir: Path | None = None
+        tts_model: Path | None = None
+        breeze_server: Path | None = None
+        try:
+            asr_dir = self._locate_asr_dir()
+        except EngineError as exc:
+            if raise_on_error:
+                raise
+            missing["asr"] = LITE_ASR_MISSING_MSG
+            logger.debug("Local ASR assets missing: %s", exc)
+        try:
+            tts_model = self._locate_tts_model()
+        except EngineError as exc:
+            if raise_on_error:
+                raise
+            missing["tts"] = LITE_TTS_MISSING_MSG
+            logger.debug("Breeze model missing: %s", exc)
+        try:
+            breeze_server = self._locate_breeze_server()
+        except EngineError as exc:
+            if raise_on_error:
+                raise
+            missing["tts"] = LITE_TTS_MISSING_MSG
+            logger.debug("Breeze runtime missing: %s", exc)
+        self.asr_dir = asr_dir
+        self.tts_model_path = tts_model
+        self.breeze_server_path = breeze_server
+        self.asr_available = asr_dir is not None
+        self.tts_available = tts_model is not None and breeze_server is not None
+        self._local_missing = missing
+        self.lite = not (self.asr_available and self.tts_available)
+        return not self.lite
+
+    def local_models_status(self) -> dict:
+        return {
+            "asr": self.asr_available,
+            "tts": self.tts_available,
+            "all": self.asr_available and self.tts_available,
+            "optional": self.models_optional,
+        }
+
+    def reload_local_models(self) -> dict:
+        """Re-scan model folders after a download; marks new components ready to load."""
+        with self._start_lock:
+            if self._closed or not self.models_optional:
+                return self.local_models_status()
+            prev_asr = self.asr_available
+            prev_tts = self.tts_available
+            self._refresh_local_paths(raise_on_error=False)
+            if self.asr_available and not prev_asr:
+                self.asr_state = "loading"
+                self.errors.pop("asr", None)
+                self._asr_event = threading.Event()
+            elif not self.asr_available:
+                self.asr_state = "unavailable"
+                self.errors["asr"] = self._local_missing.get("asr") or LITE_ASR_MISSING_MSG
+                self._asr_event.set()
+            if self.tts_available and not prev_tts:
+                self.tts_state = "loading"
+                self.errors.pop("tts", None)
+                self._tts_event = threading.Event()
+            elif not self.tts_available:
+                self.tts_state = "unavailable"
+                self.errors["tts"] = self._local_missing.get("tts") or LITE_TTS_MISSING_MSG
+                self._tts_event.set()
+            return self.local_models_status()
+
     # ------------------------------------------------------------ lifecycle
     def _sync_preset_voices(self) -> None:
         """Copy bundled preset voice anchors into the Breeze voices directory."""
@@ -336,34 +447,126 @@ class SpeechEngine:
         if copied:
             logger.info("Installed %d bundled preset voice anchors", copied)
 
-    def start_loading(self) -> None:
+    def start_loading(self, asr: bool = True, tts: bool = True) -> None:
+        """Start loading the requested local engines (both by default)."""
+        self.configure_local(asr_local=asr, tts_local=tts)
+
+    def configure_local(self, asr_local: bool = True, tts_local: bool = True) -> None:
+        """Enable or release local engines according to the active speech modes.
+
+        Lightweight / API modes must not start the multi-GB Breeze server or
+        load SenseVoice, so startup only loads the engines actually in use.
+        Switching modes at runtime lazily starts the local engine again (or
+        terminates Breeze to free memory when switching away).
+        """
         with self._start_lock:
-            if self._started:
+            if self._closed:
                 return
             self._started = True
-        threading.Thread(target=self._load_asr, name="load-asr", daemon=True).start()
-        threading.Thread(target=self._load_tts, name="load-tts", daemon=True).start()
+            if asr_local:
+                if not self.asr_available:
+                    self._asr_gen += 1
+                    self._asr_loading = False
+                    with self._asr_lock:
+                        self._recognizer = None
+                        self._recognizer_lang = None
+                    self.asr_state = "unavailable"
+                    self.errors["asr"] = self._local_missing.get("asr") or LITE_ASR_MISSING_MSG
+                    self._asr_event = threading.Event()
+                    self._asr_event.set()
+                elif self.asr_state != "ready" or self._recognizer is None:
+                    if not self._asr_loading:
+                        self._begin_asr_load_locked()
+            else:
+                self._asr_gen += 1
+                self._asr_loading = False
+                with self._asr_lock:
+                    self._recognizer = None
+                    self._recognizer_lang = None
+                self.asr_state = "loading"
+                self.errors.pop("asr", None)
+                self._asr_event = threading.Event()
+                self._asr_event.set()
 
-    def _load_asr(self) -> None:
+            if tts_local:
+                if not self.tts_available:
+                    self._tts_gen += 1
+                    self._tts_enabled = False
+                    self._tts_loading = False
+                    self.tts_state = "unavailable"
+                    self.errors["tts"] = self._local_missing.get("tts") or LITE_TTS_MISSING_MSG
+                    self._tts_event = threading.Event()
+                    self._tts_event.set()
+                elif self.tts_state != "ready" and not self._tts_loading:
+                    self._begin_tts_load_locked()
+            else:
+                self._tts_gen += 1
+                self._tts_enabled = False
+                self._tts_loading = False
+                self.tts_state = "loading"
+                self.errors.pop("tts", None)
+                self._tts_event = threading.Event()
+                self._tts_event.set()
+                self._breeze_url = None
+                with self._proc_lock:
+                    proc, self._breeze_proc = self._breeze_proc, None
+                self._terminate_proc(proc)
+
+    def _begin_asr_load_locked(self) -> None:
+        self._asr_gen += 1
+        gen = self._asr_gen
+        self._asr_loading = True
+        self.asr_state = "loading"
+        self.errors.pop("asr", None)
+        self._asr_event = threading.Event()
+        threading.Thread(target=self._load_asr, args=(gen,), name=f"load-asr-{gen}", daemon=True).start()
+
+    def _begin_tts_load_locked(self) -> None:
+        self._tts_gen += 1
+        gen = self._tts_gen
+        self._tts_enabled = True
+        self._tts_loading = True
+        self.tts_state = "loading"
+        self.errors.pop("tts", None)
+        self._breeze_url = None
+        self._tts_event = threading.Event()
+        threading.Thread(target=self._load_tts, args=(gen,), name=f"load-tts-{gen}", daemon=True).start()
+
+    def _asr_stale(self, gen: int) -> bool:
+        return self._closed or gen != self._asr_gen
+
+    def _tts_stale(self, gen: int) -> bool:
+        return self._closed or gen != self._tts_gen or not self._tts_enabled
+
+    def _load_asr(self, gen: int) -> None:
         try:
             t0 = time.time()
             rec = self._build_recognizer("")
+            if self._asr_stale(gen):
+                return
             with self._asr_lock:
+                if self._asr_stale(gen):
+                    return
                 self._recognizer = rec
                 self._recognizer_lang = ""
             self.asr_state = "ready"
             logger.info("SenseVoice ASR ready in %.2fs (threads=%s)", time.time() - t0, self.asr_threads)
         except Exception as exc:  # pragma: no cover - depends on local files
-            self.asr_state = "error"
-            self.errors["asr"] = str(exc)
-            logger.exception("Failed to load ASR model")
+            if not self._asr_stale(gen):
+                self.asr_state = "error"
+                self.errors["asr"] = str(exc)
+                logger.exception("Failed to load ASR model")
         finally:
-            self._asr_event.set()
+            if gen == self._asr_gen:
+                self._asr_loading = False
+                self._asr_event.set()
 
     def _build_recognizer(self, lang_code: str):
         import sherpa_onnx
 
         d = self.asr_dir
+        if d is None:
+            raise EngineError(self._local_missing.get("asr") or LITE_ASR_MISSING_MSG)
         model = d / "model.int8.onnx"
         if not model.exists():
             model = d / "model.onnx"
@@ -380,11 +583,14 @@ class SpeechEngine:
             debug=False,
         )
 
-    def _load_tts(self) -> None:
+    def _load_tts(self, gen: int) -> None:
+        proc: subprocess.Popen | None = None
         try:
             t0 = time.time()
-            if self._closed:
+            if self._tts_stale(gen) or self._closed:
                 return
+            if self.breeze_server_path is None or self.tts_model_path is None:
+                raise EngineError(self._local_missing.get("tts") or LITE_TTS_MISSING_MSG)
             self._sync_preset_voices()
             port = _find_free_port()
             cmd = [
@@ -420,7 +626,7 @@ class SpeechEngine:
                 creationflags=creationflags,
             )
             with self._proc_lock:
-                if self._closed:
+                if self._tts_stale(gen):
                     self._terminate_proc(proc)
                     return
                 self._breeze_proc = proc
@@ -430,7 +636,7 @@ class SpeechEngine:
             base_url = f"http://127.0.0.1:{port}"
             with httpx.Client(timeout=1.5) as client:
                 while time.time() < deadline:
-                    if self._closed:
+                    if self._tts_stale(gen):
                         self._terminate_proc(proc)
                         return
                     code = proc.poll()
@@ -447,10 +653,13 @@ class SpeechEngine:
             if health is None:
                 self._terminate_proc(proc)
                 raise EngineError("Breeze TTS 2 引擎启动超时（首次启动需编译显卡着色器，可能需要约 1 分钟），请重启应用重试")
-            if self._closed:
+            if self._tts_stale(gen):
                 self._terminate_proc(proc)
                 return
             with self._state_lock:
+                if self._tts_stale(gen):
+                    self._terminate_proc(proc)
+                    return
                 self._breeze_url = base_url
                 self.tts_state = "ready"
                 try:
@@ -465,10 +674,10 @@ class SpeechEngine:
                 health.get("sample_rate", BREEZE_SAMPLE_RATE),
                 health,
             )
-            threading.Thread(target=self._watch_breeze, args=(proc,), name="breeze-watch", daemon=True).start()
+            threading.Thread(target=self._watch_breeze, args=(proc, gen), name="breeze-watch", daemon=True).start()
         except Exception as exc:  # pragma: no cover - depends on local files/hardware
             message = str(exc) if isinstance(exc, EngineError) else f"Breeze TTS 2 引擎启动失败：{exc}"
-            if not self._closed:
+            if not self._tts_stale(gen):
                 self.tts_state = "error"
                 self.errors["tts"] = message
             if isinstance(exc, EngineError):
@@ -476,16 +685,20 @@ class SpeechEngine:
             else:
                 logger.exception("Failed to load Breeze TTS 2")
         finally:
-            self._tts_event.set()
+            if gen == self._tts_gen:
+                self._tts_loading = False
+                self._tts_event.set()
 
-    def _watch_breeze(self, proc: subprocess.Popen) -> None:
+    def _watch_breeze(self, proc: subprocess.Popen, gen: int = 0) -> None:
         try:
             code = proc.wait()
         except Exception:
             return
-        if self._closed:
+        if self._tts_stale(gen):
             return
         with self._state_lock:
+            if self._tts_stale(gen):
+                return
             if self.tts_state == "ready":
                 self.tts_state = "error"
                 self.errors["tts"] = f"Breeze TTS 2 引擎进程意外退出（退出码 {code}），请重启应用"
@@ -507,16 +720,23 @@ class SpeechEngine:
     def close(self) -> None:
         with self._proc_lock:
             self._closed = True
+            self._tts_enabled = False
+            self._tts_gen += 1
+            self._asr_gen += 1
             proc, self._breeze_proc = self._breeze_proc, None
         self._terminate_proc(proc)
 
     def wait_asr(self, timeout: float = 90.0) -> None:
+        if self.asr_state == "unavailable" and not self._asr_loading:
+            raise EngineError(self.errors.get("asr") or LITE_ASR_MISSING_MSG)
         if not self._asr_event.wait(timeout):
             raise EngineError("本地语音识别引擎仍在启动，请稍后再试")
         if self.asr_state != "ready":
             raise EngineError(f"本地语音识别引擎启动失败：{self.errors.get('asr', '未知错误')}")
 
     def wait_tts(self, timeout: float = BREEZE_READY_TIMEOUT) -> None:
+        if self.tts_state == "unavailable" and not self._tts_loading:
+            raise EngineError(self.errors.get("tts") or LITE_TTS_MISSING_MSG)
         if not self._tts_event.wait(timeout):
             raise EngineError("本地语音合成引擎仍在启动，请稍后再试")
         if self.tts_state != "ready":

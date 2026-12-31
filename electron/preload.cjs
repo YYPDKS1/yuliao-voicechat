@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('voiceChat', {
   onBackendExit: (cb) => subscribe('backend:exit', cb),
   onAbortShortcut: (cb) => subscribe('computer:abort-shortcut', cb),
   updateMouseOverlay: (payload) => ipcRenderer.invoke('mouse-overlay:update', payload),
+  chooseFolder: (defaultPath) => ipcRenderer.invoke('dialog:choose-folder', defaultPath),
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
   openDataDir: () => ipcRenderer.invoke('shell:open-data-dir'),
   openLog: () => ipcRenderer.invoke('shell:open-log'),

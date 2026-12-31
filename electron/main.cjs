@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, session, Menu, nativeTheme, globalShortcut, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, session, Menu, nativeTheme, globalShortcut, screen, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -51,12 +51,57 @@ const USER_DATA = app.getPath('userData');
 const DATA_DIR = process.env.VOICECHAT_DATA_DIR || path.join(USER_DATA, 'data');
 const LOGS_DIR = path.join(USER_DATA, 'logs');
 const LOG_FILE = path.join(LOGS_DIR, 'backend.log');
-const MODELS_DIR = IS_DEV
-  ? process.env.VOICECHAT_MODELS_DIR || path.join(PROJECT_ROOT, 'backend', 'models')
-  : path.join(process.resourcesPath, 'models');
-const BREEZE_DIR = IS_DEV
-  ? process.env.VOICECHAT_BREEZE_DIR || path.join(PROJECT_ROOT, 'backend', 'breeze')
-  : path.join(process.resourcesPath, 'breeze');
+// Lite installer: models are not bundled; local speech models are downloaded on
+// demand into the user data folder (one click in Settings -> Voice).
+const BUNDLED_MODELS_DIR = IS_DEV ? path.join(PROJECT_ROOT, 'backend', 'models') : path.join(process.resourcesPath, 'models');
+const BUNDLED_BREEZE_DIR = IS_DEV ? path.join(PROJECT_ROOT, 'backend', 'breeze') : path.join(process.resourcesPath, 'breeze');
+const PRESET_VOICES_SRC = path.join(BUNDLED_BREEZE_DIR, 'preset-voices');
+const PACKAGED_LITE =
+  !IS_DEV &&
+  (fs.existsSync(path.join(process.resourcesPath, 'lite.flag')) ||
+    !fs.existsSync(path.join(BUNDLED_MODELS_DIR, 'breeze-tts-2-q8_0.gguf')) ||
+    !fs.existsSync(path.join(BUNDLED_BREEZE_DIR, 'breeze-server.exe')));
+const LITE_MODE = IS_DEV ? process.env.VOICECHAT_LITE === '1' : PACKAGED_LITE;
+const LITE_MODELS_ROOT = process.env.VOICECHAT_LOCAL_MODELS_DIR || path.join(USER_DATA, 'local-models');
+const MODELS_DIR = LITE_MODE
+  ? process.env.VOICECHAT_MODELS_DIR || path.join(LITE_MODELS_ROOT, 'models')
+  : process.env.VOICECHAT_MODELS_DIR || BUNDLED_MODELS_DIR;
+const BREEZE_DIR = LITE_MODE
+  ? process.env.VOICECHAT_BREEZE_DIR || path.join(LITE_MODELS_ROOT, 'breeze')
+  : process.env.VOICECHAT_BREEZE_DIR || BUNDLED_BREEZE_DIR;
+
+function prepareLiteModelDirs() {
+  if (!LITE_MODE) return;
+  try {
+    fs.mkdirSync(MODELS_DIR, { recursive: true });
+    fs.mkdirSync(BREEZE_DIR, { recursive: true });
+    const presetDst = path.join(BREEZE_DIR, 'preset-voices');
+    fs.mkdirSync(presetDst, { recursive: true });
+    if (fs.existsSync(PRESET_VOICES_SRC)) {
+      for (const name of fs.readdirSync(PRESET_VOICES_SRC)) {
+        if (!name.endsWith('.breeze')) continue;
+        const src = path.join(PRESET_VOICES_SRC, name);
+        const dst = path.join(presetDst, name);
+        try {
+          if (!fs.existsSync(dst)) fs.copyFileSync(src, dst);
+        } catch {
+          /* best effort */
+        }
+      }
+    }
+    for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.txt']) {
+      const src = path.join(BUNDLED_BREEZE_DIR, name);
+      const dst = path.join(BREEZE_DIR, name);
+      try {
+        if (fs.existsSync(src) && !fs.existsSync(dst)) fs.copyFileSync(src, dst);
+      } catch {
+        /* best effort */
+      }
+    }
+  } catch (err) {
+    console.error('[lite] could not prepare local model folders:', err);
+  }
+}
 const APP_VERSION = app.getVersion();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -221,6 +266,7 @@ function startBackend() {
     });
 
     try {
+      prepareLiteModelDirs();
       if (!fs.existsSync(MODELS_DIR)) {
         return fail(`找不到本地语音模型目录：${MODELS_DIR}`);
       }
@@ -250,6 +296,7 @@ function startBackend() {
         MODELS_DIR,
         '--breeze-dir',
         BREEZE_DIR,
+        ...(LITE_MODE ? ['--local-models-optional'] : []),
         '--parent-pid',
         String(process.pid),
       ];
@@ -332,6 +379,7 @@ function startBackend() {
         dataDir: DATA_DIR,
         isPackaged: app.isPackaged,
         appVersion: APP_VERSION,
+        liteMode: LITE_MODE,
       };
       return backendInfo;
     } catch (err) {
@@ -639,6 +687,20 @@ function registerIpc() {
   ipcMain.handle('window:is-maximized', () => !!mainWindow?.isMaximized());
 
   ipcMain.handle('mouse-overlay:update', (_event, payload) => updateMouseOverlay(payload));
+
+ipcMain.handle('dialog:choose-folder', async (_event, defaultPath) => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: '选择文件夹',
+      defaultPath: typeof defaultPath === 'string' && defaultPath.trim() ? defaultPath.trim() : undefined,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths || !result.filePaths.length) return '';
+    return result.filePaths[0] || '';
+  } catch {
+    return '';
+  }
+});
 
   ipcMain.handle('shell:open-external', async (_event, url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) {

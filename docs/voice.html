@@ -1,0 +1,313 @@
+﻿<!doctype html>
+<html lang="zh-CN" class="no-js" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>声音 — 语聊 VoiceChat</title>
+  <meta name="description" content="语聊 VoiceChat 的声音能力：沉浸式语音通话、12 种预设音色、7 种声音风格、本地参考音频克隆，以及 Breeze TTS 2、Windows 系统语音与 API 语音三种引擎。">
+  <meta name="theme-color" content="#06060a">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:site_name" content="语聊 VoiceChat">
+  <meta property="og:title" content="声音 — 语聊 VoiceChat">
+  <meta property="og:description" content="像打电话一样自然。12 种音色、7 种风格、参考音频克隆，三种语音引擎按设备选择。">
+  <meta property="og:url" content="https://yypdks1.github.io/yuliao-voicechat/voice.html">
+  <meta property="og:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/call-speaking.png">
+  <link rel="canonical" href="https://yypdks1.github.io/yuliao-voicechat/voice.html">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/site.css">
+  <script>
+    (function () {
+      var r = document.documentElement;
+      r.classList.remove('no-js');
+      try {
+        var t = localStorage.getItem('vc-theme');
+        if (t === 'light' || t === 'dark') r.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" data-header>
+    <div class="nav-shell">
+      <a class="brand" href="index.html" aria-label="语聊 VoiceChat 首页">
+        <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+        <span class="brand-cn">语聊</span>
+        <span class="brand-en">VoiceChat</span>
+      </a>
+      <nav class="primary-nav" aria-label="主导航">
+        <a href="index.html">首页</a>
+        <a href="ai.html">AI 能力</a>
+        <a href="voice.html" aria-current="page">声音</a>
+        <a href="computer.html">电脑模式</a>
+        <a href="appearance.html">外观</a>
+        <a href="download.html">下载</a>
+      </nav>
+      <div class="nav-tools">
+        <button class="icon-button" type="button" data-theme-toggle aria-label="切换到浅色主题">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+        </button>
+        <a class="nav-repo" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener" aria-label="在 GitHub 查看源码">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.39.97.1-.75.4-1.27.73-1.56-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.07 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.5 3.17-1.18 3.17-1.18.63 1.6.23 2.77.11 3.07.75.81 1.2 1.84 1.2 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.05.78 2.12v3.14c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <button class="icon-button menu-button" type="button" data-menu-toggle aria-label="打开导航菜单" aria-expanded="false" aria-controls="mobile-menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobile-menu" data-mobile-menu aria-hidden="true" inert>
+      <nav aria-label="移动端导航">
+        <a href="index.html">首页 <span>01</span></a>
+        <a href="ai.html">AI 能力 <span>02</span></a>
+        <a href="voice.html" aria-current="page">声音 <span>03</span></a>
+        <a href="computer.html">电脑模式 <span>04</span></a>
+        <a href="appearance.html">外观 <span>05</span></a>
+        <a href="download.html">下载 <span>06</span></a>
+        <a href="changelog.html">更新日志 <span>07</span></a>
+      </nav>
+      <div class="mobile-menu-foot">
+        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.8.0 <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-ghost btn-block" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="container page-hero-grid">
+        <div class="page-hero-copy" data-stagger>
+          <p class="kicker reveal"><span>02</span> 声音</p>
+          <h1 class="reveal">把声音，<br><span class="grad-text">留在本机。</span></h1>
+          <p class="lead reveal">从全屏沉浸式通话，到 12 种音色与 7 种风格；从上传一段参考音频克隆声音，到 Windows 系统语音与 API 语音——三种引擎按设备和场景自由选择。</p>
+          <div class="jump-links reveal">
+            <a href="#call">沉浸式通话</a>
+            <a href="#voices">12 种音色</a>
+            <a href="#clone">参考音频克隆</a>
+            <a href="#engines">三种引擎</a>
+          </div>
+          <div class="hero-actions reveal">
+            <a class="btn btn-primary" href="download.html">下载体验 <span class="arr" aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" href="ai.html">上一章 · AI 能力</a>
+          </div>
+        </div>
+        <div class="page-hero-visual reveal" style="--d:120ms">
+          <div class="stack">
+            <figure class="shot stack-main">
+              <img data-camera src="assets/screenshots/call-speaking.png" width="1180" height="820" alt="语聊全屏语音通话界面：黑色背景、白色光球、实时字幕与打断按钮。" loading="eager" fetchpriority="high" decoding="async">
+              <figcaption>沉浸式语音通话：正在说话</figcaption>
+            </figure>
+            <figure class="shot stack-aside">
+              <img src="assets/screenshots/custom-voice.png" width="1180" height="820" alt="我的自定义音色：已创建的音色卡片与参考音频上传表单。" loading="eager" decoding="async">
+              <figcaption>参考音频克隆</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="call">
+      <div class="container split split--flip">
+        <div class="split-copy reveal">
+          <p class="kicker"><span>Immersive call</span> 沉浸式语音通话</p>
+          <h2>像打电话一样，<br>连续聊下去。</h2>
+          <p class="lead">进入通话后，光球会跟随你的声音起伏。你只管说，剩下的交给语聊：识别、思考、回答、朗读，再自动重新聆听。</p>
+          <ul class="checks">
+            <li>停顿约 0.7 秒自动发送，回复流式显示为字幕并分句朗读</li>
+            <li>免点击打断：思考或朗读时直接开口就能接着说</li>
+            <li>朗读结束自动续听，可暂停 / 继续；Esc 挂断</li>
+            <li>通话记录完整保存在当前会话中</li>
+            <li>语音全程在本机识别与合成，或按你的设置走 API 语音</li>
+          </ul>
+        </div>
+        <div class="split-visual reveal">
+          <div class="stack">
+            <figure class="shot stack-main">
+              <img data-camera src="assets/screenshots/call-listening.png" width="1180" height="820" alt="语音通话聆听状态：白色光球与实时字幕输入框。" loading="lazy" decoding="async">
+              <figcaption>正在聆听</figcaption>
+            </figure>
+            <figure class="shot stack-aside">
+              <img src="assets/screenshots/call-bargein.png" width="1180" height="820" alt="语音通话被打断后回到聆听状态，并提示已打断请继续说。" loading="lazy" decoding="async">
+              <figcaption>随时打断</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--soft" id="voices">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="kicker"><span>Voices</span> 12 种声音</p>
+          <h2>12 种声音，<br>7 种情绪底色。</h2>
+          <p class="section-lede">每个基础音色都有一个固定的声纹锚点：试听、朗读、流式分句与语音通话共用同一个声音，不再忽变。女声与男声各 6 种，也可以随时换成自己的声音。</p>
+        </header>
+
+        <div class="voice-grid" data-stagger>
+          <article class="voice-card reveal"><span class="v-index">01</span><span class="v-gender">女声</span><h3>晚晚</h3><p>成熟御姐</p></article>
+          <article class="voice-card reveal"><span class="v-index">02</span><span class="v-gender">女声</span><h3>小满</h3><p>元气甜妹</p></article>
+          <article class="voice-card reveal"><span class="v-index">03</span><span class="v-gender">女声</span><h3>南栀</h3><p>治愈电台</p></article>
+          <article class="voice-card reveal"><span class="v-index">04</span><span class="v-gender">女声</span><h3>晴川</h3><p>知性主播</p></article>
+          <article class="voice-card reveal"><span class="v-index">05</span><span class="v-gender">女声</span><h3>晓晴</h3><p>温柔自然</p></article>
+          <article class="voice-card reveal"><span class="v-index">06</span><span class="v-gender">女声</span><h3>知夏</h3><p>清亮知性</p></article>
+          <article class="voice-card reveal"><span class="v-index">07</span><span class="v-gender">男声</span><h3>北辰</h3><p>深夜磁性</p></article>
+          <article class="voice-card reveal"><span class="v-index">08</span><span class="v-gender">男声</span><h3>阿野</h3><p>阳光少年</p></article>
+          <article class="voice-card reveal"><span class="v-index">09</span><span class="v-gender">男声</span><h3>书言</h3><p>儒雅学者</p></article>
+          <article class="voice-card reveal"><span class="v-index">10</span><span class="v-gender">男声</span><h3>老周</h3><p>豪爽大叔</p></article>
+          <article class="voice-card reveal"><span class="v-index">11</span><span class="v-gender">男声</span><h3>沉舟</h3><p>沉稳低沉</p></article>
+          <article class="voice-card reveal"><span class="v-index">12</span><span class="v-gender">男声</span><h3>临风</h3><p>清朗温和</p></article>
+        </div>
+
+        <div class="style-strip reveal">
+          <p class="style-label">7 种声音风格</p>
+          <ul class="style-pills">
+            <li>自然</li><li>温柔</li><li>活泼</li><li>沉稳</li><li>治愈</li><li>深夜电台</li><li>元气</li>
+          </ul>
+          <p class="style-note">风格会叠加在任何预设音色或克隆音色之上，只作为表演与语气指导，不会改变说话人的音色。也可以用一段自然语言直接描述想要的声音。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="clone">
+      <div class="container split">
+        <div class="split-copy reveal">
+          <p class="kicker"><span>2.3.0</span> 参考音频克隆</p>
+          <h2>一段参考音频，<br>固定成你的专属音色。</h2>
+          <p class="lead">在「设置 → 语音 → 我的自定义音色」上传 2–60 秒参考音频（wav / mp3 / m4a / flac / ogg，≤30 MB），填写名称即可在本机离线完成克隆。参考文本留空时，由本机 SenseVoice 自动识别。</p>
+          <ul class="checks">
+            <li>浏览器重采样为 24 kHz 单声道 WAV，本地 Breeze TTS 2 固定声纹锚点</li>
+            <li>音频、元数据与锚点全部保存在本机，重启后依然可用</li>
+            <li>每张卡片支持试听、选用与确认删除，最多保存 50 个</li>
+            <li>删除当前音色会自动回退到默认音色；朗读、通话共用同一锚点</li>
+          </ul>
+        </div>
+        <div class="split-visual reveal">
+          <figure class="shot">
+            <img data-camera src="assets/screenshots/custom-voice.png" width="1180" height="820" alt="我的自定义音色界面：参考克隆卡片、试听按钮与参考音频上传表单。" loading="lazy" decoding="async">
+            <figcaption>我的自定义音色：一张卡片，一段属于你的声音</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--soft" id="engines">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="kicker"><span>2.6.0</span> 三种引擎</p>
+          <h2>按设备与场景，<br>选一种声音引擎。</h2>
+          <p class="section-lede">不强迫每台电脑加载 3.4 GB 模型。高配机器用 Breeze TTS 2 获得本地高质音色；轻薄本可以用 Windows 系统语音秒开；也可以把语音合成与识别交给任意 OpenAI 兼容 API。</p>
+        </header>
+
+        <div class="engine-grid" data-stagger>
+          <article class="engine-card reveal">
+            <span class="e-num">01</span>
+            <h3>Breeze TTS 2 · 本地高质</h3>
+            <p>本地 3B 双语语音模型，Vulkan 推理；12 种音色、7 种风格与参考音频克隆都基于它。断网可用，语音数据不出本机。</p>
+            <span class="e-tag">本地 · 完整版内置</span>
+          </article>
+          <article class="engine-card reveal">
+            <span class="e-num">02</span>
+            <h3>Windows 系统语音 · 轻量</h3>
+            <p>直接调用 Windows 内置 SAPI，不加载大模型，几乎不占内存与显存；自动优先选择中文音色，可试听、调速，适合轻薄本。</p>
+            <span class="e-tag">本地 · 秒开</span>
+          </article>
+          <article class="engine-card engine-card--lite reveal">
+            <span class="e-num">03</span>
+            <h3>API 语音合成 · 任意服务</h3>
+            <p>对接任意 OpenAI 兼容 <code>/audio/speech</code> 接口，模型、音色与格式自由填写；识别同样可切换为 <code>/audio/transcriptions</code>。留空 Base URL 时会复用当前对话 API。</p>
+            <span class="e-tag">云端 · 自定义</span>
+          </article>
+        </div>
+
+        <div class="split" style="margin-top: clamp(46px, 6vw, 78px)">
+          <div class="split-copy reveal">
+            <p class="kicker"><span>Lite</span> 轻量版</p>
+            <h2>不内置模型，<br>也能随时补齐。</h2>
+            <p class="lead">轻量版安装包只有 137 MB，首次启动可用 Windows 系统语音或 API 语音；需要离线音质时，在「设置 → 语音 → 本地语音模型」一键下载 Breeze TTS 2 与 SenseVoice，支持断点续传、SHA-256 校验与热加载。</p>
+            <ul class="checks checks--compact">
+              <li>Breeze TTS 2 权重、Vulkan 运行时、SenseVoice 可分别或一键部署</li>
+              <li>部署完成后自动切换回本地引擎，无需重启应用</li>
+              <li>模型默认保存到 <code>%LOCALAPPDATA%\VoiceChat\models</code>，可用 <code>VOICECHAT_LOCAL_MODELS_DIR</code> 改位置</li>
+              <li>切换到系统语音或 API 语音时，会释放 Breeze 进程占用的内存与显存</li>
+            </ul>
+            <a class="link-arrow" href="download.html">下载轻量版 <span class="arr" aria-hidden="true">→</span></a>
+          </div>
+          <div class="split-visual reveal">
+            <div class="stack">
+              <figure class="shot stack-main">
+                <img data-camera src="assets/screenshots/lite-models.png" width="1180" height="820" alt="轻量版设置中的本地模型卡片：可一键下载 Breeze TTS 2 与 SenseVoice，或分别部署。" loading="lazy" decoding="async">
+                <figcaption>轻量版：一键下载并部署本地语音模型</figcaption>
+              </figure>
+              <figure class="shot stack-aside">
+                <img src="assets/screenshots/tts-system.png" width="1180" height="820" alt="语音设置中的 Windows 系统语音选项与试听按钮。" loading="lazy" decoding="async">
+                <figcaption>Windows 系统语音</figcaption>
+              </figure>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="next-wrap">
+      <div class="container">
+        <a class="next-link reveal" href="computer.html">
+          <div class="next-copy">
+            <span class="next-label">下一章 · 03</span>
+            <span class="next-title">电脑模式：看见屏幕，也替你动手。</span>
+            <span class="next-sub">13 个电脑工具、40 路多鼠标并发，以及一个持久 PowerShell / CMD 终端。</span>
+          </div>
+          <span class="next-arrow" aria-hidden="true">→</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-lead">
+          <a class="brand" href="index.html" aria-label="语聊 VoiceChat 首页">
+            <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+            <span class="brand-cn">语聊</span>
+            <span class="brand-en">VoiceChat</span>
+          </a>
+          <p class="footer-big">把 AI，<br><em class="serif">放进桌面。</em></p>
+          <p class="footer-note">一款安静、快速，可以把语音、屏幕、电脑和整个工作流交给 AI 的 Windows 应用。</p>
+        </div>
+        <div class="footer-cols">
+          <div class="footer-col">
+            <p class="footer-col-title">产品</p>
+            <a href="ai.html">AI 能力</a>
+            <a href="voice.html">声音</a>
+            <a href="computer.html">电脑模式</a>
+            <a href="appearance.html">外观</a>
+          </div>
+          <div class="footer-col">
+            <p class="footer-col-title">资源</p>
+            <a href="download.html">下载与安装</a>
+            <a href="changelog.html">更新日志</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat#readme" target="_blank" rel="noopener">使用说明</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat/releases" target="_blank" rel="noopener">全部 Releases</a>
+          </div>
+          <div class="footer-col">
+            <p class="footer-col-title">连接</p>
+            <a href="index.html#contact">加开发者微信</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat/issues" target="_blank" rel="noopener">问题反馈</a>
+            <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">获取 API Key</a>
+          </div>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <p>© 2026–2027 VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可</p>
+        <p>v2.8.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

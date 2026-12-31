@@ -1,8 +1,8 @@
 {
   "name": "yuliao-voicechat",
-  "version": "2.5.0",
+  "version": "2.8.0",
   "private": true,
-  "description": "语聊 — 支持 DeepSeek、OpenAI、Claude 等 24+ 服务商与自定义 API 的语音聊天桌面应用 + DeepSeek 官方通道联网搜索（模型按需判断，附引用来源）+ 本地 SenseVoice 语音识别 + Breeze TTS 2 固定音色与本地参考音频克隆 + 随时打断的沉浸式语音通话 + 看屏幕与电脑模式（40 路多鼠标并发）+ 类似 OpenClaw 的全局长期记忆与自定义人设",
+  "description": "语聊 — 支持 DeepSeek、OpenAI、Claude 等 24+ 服务商与自定义 API 的语音聊天桌面应用 + 接入 DeepSeek Harness/Codex 等外部 Agent 与内嵌 PowerShell/CMD 终端 + 自定义背景图/毛玻璃/液态玻璃/强调色/整体配色与 5 种 UI 风格 + 丝滑平移动效 + API 余额查询与实时 token 速度/缓存命中统计 + Windows 系统语音（轻薄本轻量本地 TTS）与 API TTS/STT + DeepSeek 官方通道联网搜索（模型按需判断，附引用来源）+ 本地 SenseVoice 语音识别 + Breeze TTS 2 固定音色与本地参考音频克隆 + 随时打断的沉浸式语音通话 + 看屏幕与电脑模式（40 路多鼠标并发）+ 类似 OpenClaw 的全局长期记忆与自定义人设",
   "author": "VoiceChat",
   "license": "MIT",
   "type": "module",
@@ -18,7 +18,10 @@
     "prepare:models": "node scripts/prepare-models.mjs",
     "build": "npm run build:renderer && npm run build:backend && npm run prepare:models",
     "build:installer": "node scripts/build-installer.mjs",
+    "build:installer:lite": "node scripts/build-installer.mjs --lite",
+    "build:lite-unpacked": "node scripts/prepare-lite-unpacked.mjs",
     "dist": "npm run build && electron-builder --win dir --x64 && npm run build:installer",
+    "dist:lite": "npm run build && electron-builder --win dir --x64 && npm run build:lite-unpacked && npm run build:installer:lite",
     "test:e2e": "node tests/e2e.mjs"
   },
   "devDependencies": {

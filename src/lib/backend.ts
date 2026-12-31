@@ -1,15 +1,22 @@
 import type {
   BackendConfig,
   BackendInfo,
+  BalanceResponse,
+  AgentListResponse,
+  AgentTestResponse,
   ConfigResponse,
   ConnectionTestResponse,
   CustomVoiceCreateResponse,
   CustomVoiceDeleteResponse,
   HealthResponse,
+  LocalModelsStatus,
   MemoryMutationResponse,
   ModelListResponse,
   PersonaMutationResponse,
   PersonaPayload,
+  SpeechTestResponse,
+  SystemVoicesResponse,
+  TerminalStateResponse,
   WSMessage,
 } from '../types';
 
@@ -26,7 +33,12 @@ export class ApiError extends Error {
 
 type EventHandler = (msg: WSMessage) => void;
 type ConnectionHandler = (connected: boolean) => void;
-type ConfigDraft = Partial<BackendConfig> & { api_key?: string; clear_api_key?: boolean };
+type ConfigDraft = Partial<BackendConfig> & {
+  api_key?: string;
+  clear_api_key?: boolean;
+  clear_tts_api_key?: boolean;
+  clear_stt_api_key?: boolean;
+};
 
 async function parseError(res: Response): Promise<ApiError> {
   let message = `请求失败（${res.status}）`;
@@ -58,6 +70,7 @@ export class BackendClient {
   private ws: WebSocket | null = null;
   private closed = false;
   private eventHandler: EventHandler | null = null;
+  private eventListeners = new Set<EventHandler>();
   private connectionHandler: ConnectionHandler | null = null;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
@@ -72,6 +85,14 @@ export class BackendClient {
 
   setEventHandler(handler: EventHandler | null): void {
     this.eventHandler = handler;
+  }
+
+  /** Additional WS event subscribers (used by the terminal panel). */
+  addEventListener(handler: EventHandler): () => void {
+    this.eventListeners.add(handler);
+    return () => {
+      this.eventListeners.delete(handler);
+    };
   }
 
   setConnectionHandler(handler: ConnectionHandler | null): void {
@@ -145,6 +166,22 @@ export class BackendClient {
   }
 
   // ------------------------------------------------------------- REST APIs
+  // ------------------------------------------------------- optional local models
+  async getLocalModelsStatus(): Promise<LocalModelsStatus> {
+    return this.request<LocalModelsStatus>('/api/models/local/status');
+  }
+
+  async startLocalModelsDownload(mode: 'all' | 'breeze' | 'sensevoice'): Promise<LocalModelsStatus> {
+    return this.request<LocalModelsStatus>('/api/models/local/download', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    });
+  }
+
+  async cancelLocalModelsDownload(): Promise<LocalModelsStatus> {
+    return this.request<LocalModelsStatus>('/api/models/local/cancel', { method: 'POST', body: JSON.stringify({}) });
+  }
+
   async health(): Promise<HealthResponse> {
     return this.request<HealthResponse>('/health');
   }
@@ -241,11 +278,43 @@ export class BackendClient {
     speed: number,
     instruction?: string,
     style?: string,
+    draft?: ConfigDraft,
   ): Promise<ArrayBuffer> {
     const body: Record<string, unknown> = { text, voice_id: voiceId, speed };
     if (instruction) body.instruction = instruction;
     if (style) body.style = style;
+    if (draft) body.draft = draft;
     return this.requestWav('/api/tts', body);
+  }
+
+  // ------------------------------------------------- balance & speech APIs
+  async getBalance(): Promise<BalanceResponse> {
+    return this.request<BalanceResponse>('/api/balance');
+  }
+
+  async queryBalance(draft: ConfigDraft): Promise<BalanceResponse> {
+    return this.request<BalanceResponse>('/api/balance', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+    });
+  }
+
+  async systemVoices(): Promise<SystemVoicesResponse> {
+    return this.request<SystemVoicesResponse>('/api/voices/system');
+  }
+
+  async testTtsApi(draft: ConfigDraft): Promise<SpeechTestResponse> {
+    return this.request<SpeechTestResponse>('/api/test/tts', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+    });
+  }
+
+  async testSttApi(draft: ConfigDraft): Promise<SpeechTestResponse> {
+    return this.request<SpeechTestResponse>('/api/test/stt', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+    });
   }
 
   async testConnection(draft: ConfigDraft): Promise<ConnectionTestResponse> {
@@ -292,7 +361,18 @@ export class BackendClient {
       if (this.ws !== ws) return;
       try {
         const data = JSON.parse(String(ev.data)) as WSMessage;
-        if (data && typeof data.type === 'string' && data.type !== 'pong') this.eventHandler?.(data);
+        if (data && typeof data.type === 'string' && data.type !== 'pong') {
+          this.eventHandler?.(data);
+          if (this.eventListeners.size > 0) {
+            for (const listener of Array.from(this.eventListeners)) {
+              try {
+                listener(data);
+              } catch {
+                // keep other subscribers alive
+              }
+            }
+          }
+        }
       } catch {
         // ignore malformed frames
       }
@@ -356,6 +436,46 @@ export class BackendClient {
 
   cancelTts(requestId: string): boolean {
     return this.send({ type: 'tts_cancel', request_id: requestId });
+  }
+
+  // ------------------------------------------------------ external agents / terminal
+  async listAgents(): Promise<AgentListResponse> {
+    return this.request<AgentListResponse>('/api/agents');
+  }
+
+  async detectAgents(): Promise<AgentListResponse> {
+    return this.request<AgentListResponse>('/api/agents/detect', { method: 'POST' });
+  }
+
+  async testAgent(payload: { engine: string; agent_command_custom?: string; agent_workspace?: string }): Promise<AgentTestResponse> {
+    return this.request<AgentTestResponse>('/api/agents/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getTerminalState(): Promise<TerminalStateResponse> {
+    return this.request<TerminalStateResponse>('/api/terminal/state');
+  }
+
+  sendTerminalExec(command: string, requestId?: string): boolean {
+    return this.send({
+      type: 'terminal_exec',
+      request_id: requestId || `term-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6)}`,
+      command,
+    });
+  }
+
+  cancelTerminal(): boolean {
+    return this.send({ type: 'terminal_cancel' });
+  }
+
+  setTerminalShell(shell: 'powershell' | 'cmd'): boolean {
+    return this.send({ type: 'terminal_set_shell', shell });
+  }
+
+  clearTerminal(): boolean {
+    return this.send({ type: 'terminal_clear' });
   }
 
   // ---------------------------------------------------------------- health polling

@@ -2095,6 +2095,26 @@ COMPUTER_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "terminal_run",
+            "description": (
+                "在语聊 App 内置的持久终端（PowerShell，或用户在设置中切换的 CMD）里执行一条命令，返回退出码、当前目录和文本输出。"
+                "适合批量查看文件、调用命令行工具、运行脚本、整理目录等任务；cd、环境变量会在多次调用之间保留。"
+                "不要运行需要交互输入、会一直阻塞或打开独立窗口后不返回的程序；同一时间终端只能执行一条命令。"
+                "涉及删除、覆盖、修改系统配置等不可逆操作前必须先征得用户确认。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "要执行的命令文本；可以包含多行，PowerShell 语法（若用户切换为 CMD 则用 CMD 语法）"},
+                    "timeout": _num("可选：超时秒数 5-1800，不填则使用设置中的默认超时"),
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "wait",
             "description": "等待一段时间让界面完成加载、动画或跳转，然后系统会自动返回最新截图。",
             "parameters": {
@@ -2120,7 +2140,11 @@ COMPUTER_USE_ADDENDUM = (
     "需要同时在多个区域操作时，优先调用 multi_mouse 一次并发执行多路动作（每路一个动作、同一通道每批不能重复）；"
     "普通单步操作继续用 mouse_click / mouse_drag / mouse_scroll，并可传 mouse 指定子鼠标。"
     "子鼠标会作为独立虚拟指针同时显示在屏幕浮层上；Windows 只有一个系统光标，所以底层点击、拖动、滚动输入会自动串行执行并在子鼠标操作后恢复主鼠标位置。"
-    "需要预先启用多路通道或查看坐标时可用 mouse_channels（configure 的 sub_count 取 0-39）。"
+    "需要预先启用多路通道或查看坐标时可用 mouse_channels（configure 的 sub_count 取 0-39）。\n"
+    "8. 内置终端：你有一个属于语聊 App 的持久终端，用 terminal_run 执行命令（默认 PowerShell；用户也可能切换为 CMD）。"
+    "适合查看/整理文件、运行命令行程序、批量处理等不需要图形界面的步骤，比逐个点击更可靠；cd 和环境变量会在多次调用间保留。"
+    "不要在 terminal_run 里执行需要人工输入、会长期阻塞或弹出独立窗口不返回的程序；复杂任务可先执行一条命令确认结果再继续。"
+    "删除、覆盖、修改系统设置等不可逆操作同样必须先获得用户确认。"
 )
 
 
@@ -2146,8 +2170,9 @@ def format_result_for_model(result: dict[str, Any]) -> str:
     """Compact JSON/text fed back to the model as the tool message."""
     if not result.get("ok"):
         payload: dict[str, Any] = {"ok": False, "error": result.get("error") or "操作失败"}
-        if result.get("results") is not None:
-            payload["results"] = result["results"]
+        for key in ("results", "output", "exit_code", "cwd", "shell", "status", "truncated", "message"):
+            if result.get(key) is not None and result.get(key) != "":
+                payload[key] = result[key]
         return json.dumps(payload, ensure_ascii=False)
     payload = {"ok": True, "message": result.get("message") or result.get("summary") or "操作完成"}
     for key in (
@@ -2163,6 +2188,13 @@ def format_result_for_model(result: dict[str, Any]) -> str:
         "total",
         "subs",
         "max",
+        "output",
+        "exit_code",
+        "cwd",
+        "shell",
+        "status",
+        "terminal_id",
+        "truncated",
     ):
         if result.get(key) is not None:
             payload[key] = result[key]

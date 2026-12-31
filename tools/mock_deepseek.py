@@ -8,13 +8,18 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import json
+import math
+import re
+import struct
 import time
+import wave
 from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 app = FastAPI()
 
@@ -67,7 +72,37 @@ SEARCH_ANNOTATIONS = [
     },
 ]
 
-STATE: dict[str, Any] = {"requests": []}
+STATE: dict[str, Any] = {"requests": [], "balance_requests": [], "tts_requests": [], "stt_requests": []}
+
+MOCK_BALANCE = {
+    "is_available": True,
+    "balance_infos": [
+        {
+            "currency": "CNY",
+            "total_balance": "88.60",
+            "granted_balance": "8.60",
+            "topped_up_balance": "80.00",
+        }
+    ],
+}
+
+
+def _make_wav(seconds: float = 0.45, rate: int = 24000) -> bytes:
+    frames = int(rate * seconds)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        samples = [
+            int(9000 * math.sin(2 * math.pi * 520 * i / rate) * min(1.0, i / 240, (frames - i) / 240))
+            for i in range(frames)
+        ]
+        wf.writeframes(b"".join(struct.pack("<h", s) for s in samples))
+    return buf.getvalue()
+
+
+MOCK_TTS_WAV = _make_wav()
 
 
 def _text_of(content: Any) -> str:
@@ -232,6 +267,9 @@ async def chat_completions(request: Request):
                 "prompt_tokens": 42,
                 "completion_tokens": 60,
                 "total_tokens": 102,
+                "prompt_cache_hit_tokens": 32,
+                "prompt_cache_miss_tokens": 10,
+                "prompt_tokens_details": {"cached_tokens": 32},
             }
             if search_requested:
                 usage["server_tool_use"] = {"tool_search": 1, "tool_fetch": 0, "tool_image_search": 0}
@@ -378,13 +416,120 @@ async def models():
 
 @app.get("/stats")
 async def stats():
-    return {"ok": True, "requests": STATE["requests"]}
+    return {
+        "ok": True,
+        "requests": STATE["requests"],
+        "balance_requests": STATE["balance_requests"],
+        "tts_requests": STATE["tts_requests"],
+        "stt_requests": STATE["stt_requests"],
+    }
 
 
 @app.post("/stats/reset")
 async def stats_reset():
     STATE["requests"] = []
+    STATE["balance_requests"] = []
+    STATE["tts_requests"] = []
+    STATE["stt_requests"] = []
     return {"ok": True}
+
+
+@app.get("/user/balance")
+@app.get("/v1/user/balance")
+async def user_balance(request: Request):
+    STATE["balance_requests"].append(
+        {
+            "path": request.url.path,
+            "auth": request.headers.get("authorization", ""),
+            "time": time.time(),
+        }
+    )
+    if len(STATE["balance_requests"]) > 100:
+        STATE["balance_requests"] = STATE["balance_requests"][-100:]
+    if request.headers.get("authorization", "") in ("Bearer bad-key", ""):
+        return JSONResponse({"error": {"message": "Authentication Fails (invalid api key)"}}, status_code=401)
+    return JSONResponse(MOCK_BALANCE)
+
+
+@app.post("/audio/speech")
+@app.post("/v1/audio/speech")
+async def audio_speech(request: Request):
+    body: dict[str, Any] = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    STATE["tts_requests"].append(
+        {
+            "path": request.url.path,
+            "auth": request.headers.get("authorization", ""),
+            "model": body.get("model"),
+            "input": body.get("input"),
+            "voice": body.get("voice"),
+            "response_format": body.get("response_format"),
+            "speed": body.get("speed"),
+            "time": time.time(),
+        }
+    )
+    if len(STATE["tts_requests"]) > 100:
+        STATE["tts_requests"] = STATE["tts_requests"][-100:]
+    if request.headers.get("authorization", "") in ("Bearer bad-key", ""):
+        return JSONResponse({"error": {"message": "Incorrect API key provided"}}, status_code=401)
+    if not body.get("input"):
+        return JSONResponse({"error": {"message": "input is required"}}, status_code=400)
+    fmt = str(body.get("response_format") or "wav")
+    if fmt == "mp3":
+        # Minimal MP3-ish header is enough for API path assertions; WAV is used by audio E2E.
+        return Response(content=MOCK_TTS_WAV, media_type="audio/wav")
+    return Response(content=MOCK_TTS_WAV, media_type="audio/wav")
+
+
+@app.post("/audio/transcriptions")
+@app.post("/v1/audio/transcriptions")
+async def audio_transcriptions(request: Request):
+    raw = await request.body()
+    ctype = request.headers.get("content-type", "")
+    fields: dict[str, str] = {}
+    filename = ""
+    file_bytes = 0
+    m = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', ctype)
+    if m:
+        boundary = (m.group(1) or m.group(2) or "").encode("utf-8")
+        for part in raw.split(b"--" + boundary):
+            if b"\r\n\r\n" not in part:
+                continue
+            head, body = part.split(b"\r\n\r\n", 1)
+            head_text = head.decode("utf-8", "ignore")
+            if body.endswith(b"\r\n"):
+                body = body[:-2]
+            name_m = re.search(r'name="([^"]*)"', head_text)
+            if not name_m:
+                continue
+            name = name_m.group(1)
+            file_m = re.search(r'filename="([^"]*)"', head_text)
+            if file_m:
+                filename = file_m.group(1)
+                file_bytes = len(body)
+            else:
+                fields[name] = body.decode("utf-8", "ignore")
+    STATE["stt_requests"].append(
+        {
+            "path": request.url.path,
+            "auth": request.headers.get("authorization", ""),
+            "model": fields.get("model", ""),
+            "language": fields.get("language", ""),
+            "filename": filename,
+            "bytes": file_bytes,
+            "time": time.time(),
+        }
+    )
+    if len(STATE["stt_requests"]) > 100:
+        STATE["stt_requests"] = STATE["stt_requests"][-100:]
+    if request.headers.get("authorization", "") in ("Bearer bad-key", ""):
+        return JSONResponse({"error": {"message": "Incorrect API key provided"}}, status_code=401)
+    if file_bytes <= 0:
+        return JSONResponse({"error": {"message": "audio file is required"}}, status_code=400)
+    return JSONResponse({"text": "这是 API 语音识别测试"})
 
 
 def main():

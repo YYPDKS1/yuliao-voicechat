@@ -279,6 +279,15 @@ def test_ws_requires_token(tmp_path: Path):
         assert exc_info.value.code == 4401
 
 
+def recv_chat_until_done(ws):
+    events = []
+    while True:
+        ev = ws.receive_json()
+        events.append(ev)
+        if ev["type"] in ("chat_done", "chat_error", "chat_cancelled"):
+            return events
+
+
 def test_ws_chat_stream_and_tts(tmp_path: Path):
     app, store, engine = make_app(tmp_path, handler=sse_handler)
     headers = {"X-App-Token": "secret"}
@@ -286,12 +295,13 @@ def test_ws_chat_stream_and_tts(tmp_path: Path):
         client.put("/api/config", headers=headers, json={"api_key": "sk-test"})
         with client.websocket_connect("/ws?token=secret") as ws:
             ws.send_json({"type": "chat", "request_id": "r1", "messages": [{"role": "user", "content": "你好"}]})
-            events = [ws.receive_json() for _ in range(4)]
-            types = [e["type"] for e in events]
-            assert types == ["chat_start", "chat_delta", "chat_delta", "chat_done"]
-            assert events[1]["content"] == "你好，"
-            assert events[2]["content"] == "我是测试助手。"
-            assert events[3]["content"] == "你好，我是测试助手。"
+            events = recv_chat_until_done(ws)
+            assert events[0]["type"] == "chat_start"
+            deltas = [e for e in events if e["type"] == "chat_delta"]
+            assert [d["content"] for d in deltas] == ["你好，", "我是测试助手。"]
+            assert events[-1]["type"] == "chat_done"
+            assert events[-1]["content"] == "你好，我是测试助手。"
+            assert "stats" in events[-1]
 
             ws.send_json({"type": "synthesize", "request_id": "t1", "text": "第一句。第二句。"})
             tts_events = [ws.receive_json() for _ in range(4)]
@@ -339,14 +349,14 @@ def test_ws_voice_call_prompt_addendum(tmp_path: Path):
                     "messages": [{"role": "user", "content": "你好"}],
                 }
             )
-            events = [ws.receive_json() for _ in range(4)]
+            events = recv_chat_until_done(ws)
             assert events[-1]["type"] == "chat_done"
             system_msgs = [m for m in seen["body"]["messages"] if m.get("role") == "system"]
             assert system_msgs and "实时语音通话" in system_msgs[0]["content"]
             assert "25 个字" in system_msgs[0]["content"]
 
             ws.send_json({"type": "chat", "request_id": "txt1", "messages": [{"role": "user", "content": "你好"}]})
-            events = [ws.receive_json() for _ in range(4)]
+            events = recv_chat_until_done(ws)
             assert events[-1]["type"] == "chat_done"
             system_msgs = [m for m in seen["body"]["messages"] if m.get("role") == "system"]
             assert system_msgs and "实时语音通话" not in system_msgs[0]["content"]

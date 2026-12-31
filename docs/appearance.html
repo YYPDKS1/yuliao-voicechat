@@ -1,0 +1,310 @@
+﻿<!doctype html>
+<html lang="zh-CN" class="no-js" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>外观 — 语聊 VoiceChat</title>
+  <meta name="description" content="语聊 VoiceChat 的外观定制：自定义背景图片、毛玻璃与液态玻璃材质、6 套整体配色、自定义强调色、5 种 UI 风格，以及尊重减少动态效果的平移缩放过渡。">
+  <meta name="theme-color" content="#06060a">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:site_name" content="语聊 VoiceChat">
+  <meta property="og:title" content="外观 — 语聊 VoiceChat">
+  <meta property="og:description" content="你的语聊，长成你喜欢的样子。5 种 UI 风格、6 套配色、背景与毛玻璃材质。">
+  <meta property="og:url" content="https://yypdks1.github.io/yuliao-voicechat/appearance.html">
+  <meta property="og:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/appearance-frosted.png">
+  <link rel="canonical" href="https://yypdks1.github.io/yuliao-voicechat/appearance.html">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/site.css">
+  <script>
+    (function () {
+      var r = document.documentElement;
+      r.classList.remove('no-js');
+      try {
+        var t = localStorage.getItem('vc-theme');
+        if (t === 'light' || t === 'dark') r.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" data-header>
+    <div class="nav-shell">
+      <a class="brand" href="index.html" aria-label="语聊 VoiceChat 首页">
+        <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+        <span class="brand-cn">语聊</span>
+        <span class="brand-en">VoiceChat</span>
+      </a>
+      <nav class="primary-nav" aria-label="主导航">
+        <a href="index.html">首页</a>
+        <a href="ai.html">AI 能力</a>
+        <a href="voice.html">声音</a>
+        <a href="computer.html">电脑模式</a>
+        <a href="appearance.html" aria-current="page">外观</a>
+        <a href="download.html">下载</a>
+      </nav>
+      <div class="nav-tools">
+        <button class="icon-button" type="button" data-theme-toggle aria-label="切换到浅色主题">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+        </button>
+        <a class="nav-repo" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener" aria-label="在 GitHub 查看源码">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.39.97.1-.75.4-1.27.73-1.56-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.2-3.1-.12-.3-.52-1.48.11-3.07 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.5 3.17-1.18 3.17-1.18.63 1.6.23 2.77.11 3.07.75.81 1.2 1.84 1.2 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.05.78 2.12v3.14c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <button class="icon-button menu-button" type="button" data-menu-toggle aria-label="打开导航菜单" aria-expanded="false" aria-controls="mobile-menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobile-menu" data-mobile-menu aria-hidden="true" inert>
+      <nav aria-label="移动端导航">
+        <a href="index.html">首页 <span>01</span></a>
+        <a href="ai.html">AI 能力 <span>02</span></a>
+        <a href="voice.html">声音 <span>03</span></a>
+        <a href="computer.html">电脑模式 <span>04</span></a>
+        <a href="appearance.html" aria-current="page">外观 <span>05</span></a>
+        <a href="download.html">下载 <span>06</span></a>
+        <a href="changelog.html">更新日志 <span>07</span></a>
+      </nav>
+      <div class="mobile-menu-foot">
+        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.8.0 <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-ghost btn-block" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="container page-hero-grid">
+        <div class="page-hero-copy" data-stagger>
+          <p class="kicker reveal"><span>04</span> 外观</p>
+          <h1 class="reveal">你的语聊，<br><span class="grad-text">长成你喜欢的样子。</span></h1>
+          <p class="lead reveal">自定义背景与毛玻璃材质、6 套整体配色、任意强调色、5 种 UI 风格。设置时实时预览，保存后由内到外换一副气质；页面与弹窗切换，也带着一股丝滑的平移与缩放。</p>
+          <div class="jump-links reveal">
+            <a href="#gallery">界面画廊</a>
+            <a href="#styles">5 种风格</a>
+            <a href="#palette">6 套配色</a>
+            <a href="#material">材质与动效</a>
+          </div>
+          <div class="hero-actions reveal">
+            <a class="btn btn-primary" href="download.html">下载体验 <span class="arr" aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" href="computer.html">上一章 · 电脑模式</a>
+          </div>
+        </div>
+        <div class="page-hero-visual reveal" style="--d:120ms">
+          <div class="stack">
+            <figure class="shot stack-main">
+              <img data-camera src="assets/screenshots/appearance-frosted.png" width="1180" height="820" alt="语聊浅色外观：自定义背景图、模糊与暗化后叠加液态玻璃材质的主界面。" loading="eager" fetchpriority="high" decoding="async">
+              <figcaption>浅色 × 液态玻璃</figcaption>
+            </figure>
+            <figure class="shot stack-aside">
+              <img src="assets/screenshots/appearance-warm.png" width="1180" height="820" alt="语聊外观设置：圆润 UI 风格与奶油暖阳整体配色实时预览。" loading="eager" decoding="async">
+              <figcaption>奶油暖阳 · 圆润</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="rail" data-rail id="gallery" aria-label="外观界面画廊">
+      <div class="rail-pin">
+        <div class="container rail-head">
+          <div>
+            <p class="kicker"><span>Gallery</span> 五种界面表情</p>
+            <h2>像调一只相机，<br>慢慢看清每一面。</h2>
+          </div>
+          <p class="rail-hint">向下滚动 · 横向平移<br>点击任意画面放大</p>
+        </div>
+        <div class="rail-viewport">
+          <div class="rail-track" data-rail-track>
+            <figure class="rail-card">
+              <img src="assets/screenshots/appearance-style.png" width="1180" height="820" alt="外观设置：5 种整体风格与 6 套整体配色的选择界面。" loading="lazy" decoding="async">
+              <figcaption><strong>01 · 风格与配色</strong><span>5 种 UI 风格 · 6 套整体配色</span></figcaption>
+            </figure>
+            <figure class="rail-card">
+              <img src="assets/screenshots/appearance-custom.png" width="1180" height="820" alt="自定义整体色调为 #B06A3C，并搭配樱粉强调色的设置界面。" loading="lazy" decoding="async">
+              <figcaption><strong>02 · 自定义色调</strong><span>整体色调与强调色，自由填写</span></figcaption>
+            </figure>
+            <figure class="rail-card">
+              <img src="assets/screenshots/appearance-bg.png" width="1180" height="820" alt="自定义背景图片与玻璃材质设置：背景模糊 16px、暗化 35%、液态玻璃强度 60%。" loading="lazy" decoding="async">
+              <figcaption><strong>03 · 背景图片</strong><span>模糊 · 暗化 · 自动压缩</span></figcaption>
+            </figure>
+            <figure class="rail-card">
+              <img src="assets/screenshots/appearance-glass.png" width="1180" height="820" alt="毛玻璃与液态玻璃材质设置，带实时预览和玻璃强度滑块。" loading="lazy" decoding="async">
+              <figcaption><strong>04 · 玻璃材质</strong><span>毛玻璃 · 液态玻璃</span></figcaption>
+            </figure>
+            <figure class="rail-card">
+              <img src="assets/screenshots/chat-dark.png" width="1180" height="820" alt="深色主题下的语聊主界面，带强调色高亮与简洁黑白布局。" loading="lazy" decoding="async">
+              <figcaption><strong>05 · 深色主题</strong><span>另一种安静的气质</span></figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="container rail-foot">
+          <span class="rail-count" data-rail-index>01</span>
+          <div class="rail-progress" aria-hidden="true"><i data-rail-meter></i></div>
+          <span class="rail-total">05</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="styles">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="kicker"><span>2.7.0</span> 5 种 UI 风格</p>
+          <h2>同一套功能，<br>五种不同的手感。</h2>
+          <p class="section-lede">UI 风格会改变圆角、阴影、描边、字体气质与光效，可以与任意配色叠加；在设置页改动就能实时预览，关闭而不保存会还原。</p>
+        </header>
+
+        <div class="ui-styles">
+          <article class="ui-style reveal">
+            <div class="ui-preview" aria-hidden="true"><span></span><span></span><span></span></div>
+            <h3>极简</h3>
+            <p>克制留白，经典黑白。让对话成为唯一的焦点。</p>
+          </article>
+          <article class="ui-style reveal">
+            <div class="ui-preview ui-preview--round" aria-hidden="true"><span></span><span></span><span></span></div>
+            <h3>圆润</h3>
+            <p>大圆角与柔和浮起，像一块温润的鹅卵石。</p>
+          </article>
+          <article class="ui-style reveal">
+            <div class="ui-preview ui-preview--sharp" aria-hidden="true"><span></span><span></span><span></span></div>
+            <h3>硬朗</h3>
+            <p>利落直角与清晰边框，工具感十足。</p>
+          </article>
+          <article class="ui-style reveal">
+            <div class="ui-preview ui-preview--paper" aria-hidden="true"><span></span><span></span><span></span></div>
+            <h3>纸感</h3>
+            <p>衬线排版、杂志书卷气，像一页安静的手账。</p>
+          </article>
+          <article class="ui-style reveal">
+            <div class="ui-preview ui-preview--neon" aria-hidden="true"><span></span><span></span><span></span></div>
+            <h3>霓虹</h3>
+            <p>强调色光晕与科技感，夜晚使用格外迷人。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--soft" id="palette">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="kicker"><span>Palette</span> 整体配色</p>
+          <h2>换一套色调，<br>换一种心情。</h2>
+          <p class="section-lede">整体色调会同步改变底色、侧栏、卡片与文字，让整个界面协调成一种氛围；强调色只负责发送按钮、选中态与关键高亮。</p>
+        </header>
+
+        <div class="palette-grid">
+          <article class="palette reveal"><span class="swatch" style="--sw: linear-gradient(135deg, #0b0b10 0%, #e9e9ed 100%)"></span><div><strong>经典黑白</strong><span>纯净极简，原版质感</span></div></article>
+          <article class="palette reveal"><span class="swatch" style="--sw: linear-gradient(135deg, #f2e3cb 0%, #b88652 100%)"></span><div><strong>奶油暖阳</strong><span>温暖柔和的米杏色</span></div></article>
+          <article class="palette reveal"><span class="swatch" style="--sw: linear-gradient(135deg, #c9ddf4 0%, #5f7ea8 100%)"></span><div><strong>清冷雾蓝</strong><span>冷静克制的雾蓝色</span></div></article>
+          <article class="palette reveal"><span class="swatch" style="--sw: linear-gradient(135deg, #cfe3d5 0%, #4f7a66 100%)"></span><div><strong>森系青绿</strong><span>自然沉静的松石绿</span></div></article>
+          <article class="palette reveal"><span class="swatch" style="--sw: linear-gradient(135deg, #f5d0de 0%, #b45b86 100%)"></span><div><strong>樱粉柔光</strong><span>轻盈柔软的樱花粉</span></div></article>
+          <article class="palette reveal"><span class="swatch" style="--sw: linear-gradient(135deg, #c9b8f2 0%, #5e4a9c 100%)"></span><div><strong>紫罗兰夜</strong><span>优雅神秘的暮紫色</span></div></article>
+          <article class="palette reveal"><span class="swatch" style="--sw: conic-gradient(from 210deg, #6fe8ff, #8f9fff, #d2abff, #ff9fb8, #6fe8ff)"></span><div><strong>自定义</strong><span>任选专属的主色调</span></div></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="material">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="kicker"><span>Surface &amp; Motion</span> 材质与动效</p>
+          <h2>背景、玻璃，<br>和一场会呼吸的过渡。</h2>
+        </header>
+
+        <div class="bento">
+          <article class="bento-card span-4 reveal">
+            <p class="kicker"><span>Background</span></p>
+            <h3>你喜欢的背景</h3>
+            <p>上传一张本地图片作为背景，自动压缩到 1920px 内。背景模糊与暗化可以独立调节，让文字始终清晰可读。</p>
+            <ul class="checks checks--compact">
+              <li>支持 JPG / PNG / WebP</li>
+              <li>模糊 0–40，暗化 0–80</li>
+            </ul>
+          </article>
+          <article class="bento-card span-4 reveal">
+            <p class="kicker"><span>Material</span></p>
+            <h3>毛玻璃，或液态玻璃</h3>
+            <p>毛玻璃柔焦透出背景；液态玻璃加入流动高光、折射边缘与通透景深，并支持 0–100 的玻璃强度调节。</p>
+            <ul class="checks checks--compact">
+              <li>默认质感 / 毛玻璃 / 液态玻璃</li>
+              <li>浅色与深色主题分别适配</li>
+            </ul>
+          </article>
+          <article class="bento-card span-4 reveal">
+            <p class="kicker"><span>Motion</span></p>
+            <h3>平移与缩放，都更顺滑</h3>
+            <p>页签切换、弹窗打开与主界面切换使用 View Transition 平移 + 缩放过渡，并尊重系统的「减少动态效果」设置。这个官网也用了同样的思路。</p>
+            <ul class="checks checks--compact">
+              <li>吸附式滚动、惯性平移与柔和缩放</li>
+              <li>图片支持拖动、滚轮与双指缩放</li>
+            </ul>
+            <a class="link-arrow" href="#gallery">回到画廊试试 <span class="arr" aria-hidden="true">↑</span></a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="next-wrap">
+      <div class="container">
+        <a class="next-link reveal" href="download.html">
+          <div class="next-copy">
+            <span class="next-label">下一站 · 下载</span>
+            <span class="next-title">选择一个版本，把 AI 带回桌面。</span>
+            <span class="next-sub">完整版 3.41 GiB · 轻量版 137 MB · SHA-256 与分卷安装步骤一目了然。</span>
+          </div>
+          <span class="next-arrow" aria-hidden="true">→</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-lead">
+          <a class="brand" href="index.html" aria-label="语聊 VoiceChat 首页">
+            <img class="brand-icon" src="assets/icon.png" width="34" height="34" alt="">
+            <span class="brand-cn">语聊</span>
+            <span class="brand-en">VoiceChat</span>
+          </a>
+          <p class="footer-big">把 AI，<br><em class="serif">放进桌面。</em></p>
+          <p class="footer-note">一款安静、快速，可以把语音、屏幕、电脑和整个工作流交给 AI 的 Windows 应用。</p>
+        </div>
+        <div class="footer-cols">
+          <div class="footer-col">
+            <p class="footer-col-title">产品</p>
+            <a href="ai.html">AI 能力</a>
+            <a href="voice.html">声音</a>
+            <a href="computer.html">电脑模式</a>
+            <a href="appearance.html">外观</a>
+          </div>
+          <div class="footer-col">
+            <p class="footer-col-title">资源</p>
+            <a href="download.html">下载与安装</a>
+            <a href="changelog.html">更新日志</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat#readme" target="_blank" rel="noopener">使用说明</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat/releases" target="_blank" rel="noopener">全部 Releases</a>
+          </div>
+          <div class="footer-col">
+            <p class="footer-col-title">连接</p>
+            <a href="index.html#contact">加开发者微信</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
+            <a href="https://github.com/YYPDKS1/yuliao-voicechat/issues" target="_blank" rel="noopener">问题反馈</a>
+            <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">获取 API Key</a>
+          </div>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <p>© 2026–2027 VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可</p>
+        <p>v2.8.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

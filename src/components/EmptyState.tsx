@@ -6,8 +6,11 @@ interface EmptyStateProps {
   apiReady: boolean;
   requiresApiKey: boolean;
   providerName?: string;
+  externalAgentName?: string;
   engineReady: boolean;
   engineNotice?: string | null;
+  ttsMode?: 'breeze' | 'system' | 'api';
+  asrMode?: 'local' | 'api';
   persona?: Persona | null;
   memoryCount?: number;
   onOpenApiSettings: () => void;
@@ -54,8 +57,11 @@ export function EmptyState({
   apiReady,
   requiresApiKey,
   providerName = 'AI',
+  externalAgentName,
   engineReady,
   engineNotice,
+  ttsMode = 'breeze',
+  asrMode = 'local',
   persona,
   memoryCount = 0,
   onOpenApiSettings,
@@ -64,12 +70,25 @@ export function EmptyState({
   onStartCall,
 }: EmptyStateProps) {
   const customPersona = persona && persona.id !== 'builtin_default' ? persona : null;
-  const heroTitle = customPersona ? customPersona.greeting || `你好，我是${customPersona.name}` : '有什么可以帮你？';
-  const heroDesc = customPersona
-    ? `${customPersona.name}${customPersona.tagline ? ' · ' + customPersona.tagline : ''}${
-        customPersona.description ? `。${customPersona.description}` : '。'
-      } 和 ${providerName} 对话；语音识别与朗读全部在本机离线完成。`
-    : `和 ${providerName} 对话；开启电脑模式后，它还能看屏幕并操作电脑。语音识别与朗读全部在本机离线完成。`;
+  const heroTitle = externalAgentName
+    ? `交给 ${externalAgentName} 执行任务`
+    : customPersona
+      ? customPersona.greeting || `你好，我是${customPersona.name}`
+      : '有什么可以帮你？';
+  const offlineVoice = ttsMode === 'breeze' && asrMode === 'local';
+  const asrFeature = asrMode === 'local' ? 'SenseVoice 本地识别' : 'API 语音识别';
+  const ttsFeature =
+    ttsMode === 'breeze' ? 'Breeze TTS 2 本地语音' : ttsMode === 'system' ? 'Windows 系统语音 · 轻量' : 'API 语音合成';
+  const voiceSentence = offlineVoice
+    ? '语音识别与朗读全部在本机离线完成。'
+    : `语音使用 ${asrFeature} + ${ttsFeature}${ttsMode === 'breeze' || asrMode === 'local' ? '（可在设置 → 语音中调整）' : ''}。`;
+  const heroDesc = externalAgentName
+    ? `当前对话由 ${externalAgentName} 接管：它可以直接在你的电脑上读写文件、运行命令完成任务；语音输入与朗读仍然可用。`
+    : customPersona
+      ? `${customPersona.name}${customPersona.tagline ? ' · ' + customPersona.tagline : ''}${
+          customPersona.description ? `。${customPersona.description}` : '。'
+        } 和 ${providerName} 对话；${voiceSentence}`
+      : `和 ${providerName} 对话；开启电脑模式后，它还能看屏幕并操作电脑。${voiceSentence}`;
   return (
     <div className="empty-state">
       <div className="empty-container">
@@ -142,8 +161,8 @@ export function EmptyState({
 
         <div className="empty-features">
           <span><PhoneCall size={13} strokeWidth={1.8} /> 沉浸式语音通话</span>
-          <span><Logo size={13} /> SenseVoice 本地识别</span>
-          <span><Volume2 size={13} strokeWidth={1.8} /> Breeze TTS 2 本地语音</span>
+          <span><Logo size={13} /> {asrFeature}</span>
+          <span><Volume2 size={13} strokeWidth={1.8} /> {ttsFeature}</span>
           <span><Lightbulb size={13} strokeWidth={1.8} /> 看屏幕与电脑操作</span>
           <span><Brain size={13} strokeWidth={1.8} /> 全局记忆{memoryCount > 0 ? ` · ${memoryCount} 条` : ''}</span>
         </div>

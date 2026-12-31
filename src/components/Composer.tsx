@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { ArrowUp, Globe, Mic, Monitor, PhoneCall, Square, Volume2, VolumeX } from 'lucide-react';
+import { ArrowUp, Globe, Mic, Monitor, PhoneCall, Square, SquareTerminal, Volume2, VolumeX } from 'lucide-react';
 import { RecorderPanel, type RecordPanelPhase } from './RecorderPanel';
 
 interface ComposerProps {
@@ -27,6 +27,11 @@ interface ComposerProps {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   placeholder?: string;
   aiName?: string;
+  terminalOpen?: boolean;
+  onToggleTerminal?: () => void;
+  externalAgentActive?: boolean;
+  externalAgentName?: string;
+  voiceHint?: string;
 }
 
 export function Composer({
@@ -54,6 +59,11 @@ export function Composer({
   onCancelRecording,
   inputRef,
   placeholder,
+  terminalOpen = false,
+  onToggleTerminal,
+  externalAgentActive = false,
+  externalAgentName = '外部 Agent',
+  voiceHint = '语音本地离线',
 }: ComposerProps) {
   const localRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -71,14 +81,22 @@ export function Composer({
 
   const canSend = value.trim().length > 0 && !streaming && !busy;
   const isRecording = recordPhase !== 'idle';
-  const webSearchActive = webSearchAvailable && webSearchEnabled && !webSearchBlockedByComputer;
+  const webSearchBlocked = webSearchBlockedByComputer || externalAgentActive;
+  const webSearchActive = webSearchAvailable && webSearchEnabled && !webSearchBlocked;
   const webSearchTitle = !webSearchAvailable
     ? '联网搜索走 DeepSeek 官方通道，仅支持 DeepSeek 官方服务的 deepseek-flash 模型（点击查看说明）'
     : webSearchBlockedByComputer
       ? '电脑模式运行时不启用联网搜索（官方联网工具不能与电脑操作同时调用），点击查看说明'
-      : webSearchActive
-        ? '联网搜索已开启：由模型自动判断是否需要搜索（DeepSeek 官方通道），点击关闭'
-        : '联网搜索已关闭，点击开启（由模型自动判断是否需要搜索，DeepSeek 官方通道）';
+      : externalAgentActive
+        ? '外部 Agent 模式下不使用内置联网搜索，切回内置模型后可用'
+        : webSearchActive
+          ? '联网搜索已开启：由模型自动判断是否需要搜索（DeepSeek 官方通道），点击关闭'
+          : '联网搜索已关闭，点击开启（由模型自动判断是否需要搜索，DeepSeek 官方通道）';
+  const computerTitle = externalAgentActive
+    ? `外部 Agent 模式下由 ${externalAgentName} 接管对话，内置电脑模式不可用`
+    : computerMode
+      ? `电脑模式已开启：${aiName} 可以查看屏幕并操作鼠标键盘，点击关闭`
+      : `开启电脑模式：让 ${aiName} 看屏幕并操作电脑完成任务`;
 
   return (
     <div className="composer">
@@ -100,6 +118,13 @@ export function Composer({
                 <span className="computer-banner-kbd">Ctrl+Alt+Esc 紧急停止</span>
               </div>
             )}
+            {externalAgentActive && (
+              <div className="computer-banner agent-banner" role="status">
+                <span className="computer-banner-dot" aria-hidden="true" />
+                <span className="computer-banner-text">外部 Agent 模式：{externalAgentName} 正在接管对话</span>
+                <span className="computer-banner-kbd">电脑模式 / 联网搜索已暂停</span>
+              </div>
+            )}
             <textarea
               ref={setRef}
               className="composer-input"
@@ -107,9 +132,11 @@ export function Composer({
               value={value}
               placeholder={
                 placeholder ||
-                (computerMode
-                  ? '让它看屏幕并操作电脑，例如：打开记事本，帮我写一段会议记录…'
-                  : '输入消息，或点击麦克风说话…')
+                (externalAgentActive
+                  ? `给 ${externalAgentName} 下达任务，它会直接在你的电脑上执行…`
+                  : computerMode
+                    ? '让它看屏幕并操作电脑，例如：打开记事本，帮我写一段会议记录…'
+                    : '输入消息，或点击麦克风说话…')
               }
               spellCheck={false}
               onChange={(e) => onChange(e.target.value)}
@@ -136,12 +163,8 @@ export function Composer({
                 </button>
                 <button
                   type="button"
-                  className={`tool-btn computer-btn ${computerMode ? 'tool-toggle-on computer-on' : ''}`}
-                  title={
-                    computerMode
-                      ? `电脑模式已开启：${aiName} 可以查看屏幕并操作鼠标键盘，点击关闭`
-                      : `开启电脑模式：让 ${aiName} 看屏幕并操作电脑完成任务`
-                  }
+                  className={`tool-btn computer-btn ${computerMode ? 'tool-toggle-on computer-on' : ''} ${externalAgentActive ? 'tool-unavailable' : ''}`}
+                  title={computerTitle}
                   aria-label="切换电脑模式"
                   aria-pressed={computerMode}
                   disabled={busy}
@@ -149,6 +172,18 @@ export function Composer({
                 >
                   <Monitor size={16} strokeWidth={1.8} />
                   <span>电脑模式</span>
+                </button>
+                <button
+                  type="button"
+                  className={`tool-btn terminal-btn ${terminalOpen ? 'tool-toggle-on terminal-on' : ''}`}
+                  title={terminalOpen ? '收起内置终端面板' : '打开内置终端（PowerShell / CMD）'}
+                  aria-label="切换终端面板"
+                  aria-pressed={terminalOpen}
+                  data-testid="terminal-toggle"
+                  onClick={onToggleTerminal}
+                >
+                  <SquareTerminal size={16} strokeWidth={1.8} />
+                  <span>终端</span>
                 </button>
                 <button
                   type="button"
@@ -172,7 +207,7 @@ export function Composer({
                 </button>
                 <button
                   type="button"
-                  className={`tool-btn web-search-btn ${webSearchActive ? 'tool-toggle-on web-search-on' : ''} ${!webSearchAvailable || webSearchBlockedByComputer ? 'tool-unavailable' : ''}`}
+                  className={`tool-btn web-search-btn ${webSearchActive ? 'tool-toggle-on web-search-on' : ''} ${!webSearchAvailable || webSearchBlocked ? 'tool-unavailable' : ''}`}
                   title={webSearchTitle}
                   aria-label="联网搜索"
                   aria-pressed={webSearchActive}
@@ -210,10 +245,12 @@ export function Composer({
         <span className="hint-sep">·</span>
         {computerMode ? (
           <span className="composer-hint-computer">屏幕截图会发送给 {aiName} · Ctrl+Alt+Esc 紧急停止</span>
+        ) : externalAgentActive ? (
+          <span>外部 Agent 模式 · {externalAgentName} 接管对话 · 语音识别与朗读仍在本机完成</span>
         ) : webSearchActive ? (
-          <span>联网搜索已开启 · 模型按需搜索（DeepSeek 官方通道） · 语音本地离线</span>
+          <span>联网搜索已开启 · 模型按需搜索（DeepSeek 官方通道） · {voiceHint}</span>
         ) : (
-          <span>语音识别与朗读均在本机离线完成</span>
+          <span>语音模式：{voiceHint}</span>
         )}
       </div>
     </div>

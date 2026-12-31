@@ -215,7 +215,86 @@ export interface CitationSource {
   snippet?: string;
 }
 
-export interface BackendConfig {
+export type GlassMode = 'off' | 'frosted' | 'liquid';
+export type AgentEngine = '' | 'dsh' | 'codex' | 'claude' | 'gemini' | 'opencode' | 'qwen' | 'custom';
+export type TerminalShell = 'powershell' | 'cmd';
+
+export interface AgentInfo {
+  id: Exclude<AgentEngine, ''>;
+  name: string;
+  short_name?: string;
+  description: string;
+  install: string;
+  docs: string;
+  available: boolean;
+  path: string;
+  version: string;
+  command_preview: string;
+  custom?: boolean;
+}
+
+export interface AgentListResponse {
+  ok: boolean;
+  agents: AgentInfo[];
+}
+
+export interface AgentTestResponse {
+  ok: boolean;
+  message: string;
+  detail?: string;
+  path?: string;
+  version?: string;
+  elapsed_ms?: number;
+}
+
+export interface TerminalOutputLine {
+  stream: 'stdout' | 'stderr' | 'system';
+  text: string;
+}
+
+export interface TerminalEntry {
+  id: string;
+  command: string;
+  shell: TerminalShell;
+  cwd: string;
+  started_at: number;
+  ended_at?: number | null;
+  status: 'running' | 'success' | 'error' | 'timeout' | 'cancelled';
+  exit_code?: number | null;
+  note?: string;
+  output?: TerminalOutputLine[];
+}
+
+export interface TerminalState {
+  shell: TerminalShell;
+  cwd: string;
+  busy: boolean;
+  running_id?: string | null;
+  history: TerminalEntry[];
+}
+
+export interface TerminalStateResponse {
+  ok: boolean;
+  state: TerminalState;
+}
+export type AppearancePalette = 'mono' | 'warm' | 'cool' | 'forest' | 'sakura' | 'violet' | 'custom';
+export type UiStyle = 'minimal' | 'soft' | 'sharp' | 'editorial' | 'neon';
+
+/** User-customisable appearance (2.7.0): background image, glass material,
+ * accent colour, overall colour tone and overall UI style. */
+export interface AppearanceSettings {
+  appearance_bg_image: string;
+  appearance_bg_blur: number;
+  appearance_bg_dim: number;
+  appearance_glass_mode: GlassMode;
+  appearance_glass_strength: number;
+  appearance_accent: string;
+  appearance_palette: AppearancePalette;
+  appearance_tone: string;
+  appearance_ui_style: UiStyle;
+}
+
+export interface BackendConfig extends AppearanceSettings {
   has_api_key: boolean;
   api_key_hint: string;
   provider: string;
@@ -239,6 +318,101 @@ export interface BackendConfig {
   memory_enabled: boolean;
   memory_auto_capture: boolean;
   web_search_enabled?: boolean;
+  tts_engine?: 'breeze' | 'system' | 'api';
+  tts_system_voice?: string;
+  tts_api_base_url?: string;
+  tts_api_key?: string;
+  tts_api_model?: string;
+  tts_api_voice?: string;
+  tts_api_format?: 'wav' | 'mp3';
+  has_tts_api_key?: boolean;
+  tts_api_key_hint?: string;
+  stt_engine?: 'local' | 'api';
+  stt_api_base_url?: string;
+  stt_api_key?: string;
+  stt_api_model?: string;
+  has_stt_api_key?: boolean;
+  stt_api_key_hint?: string;
+  agent_engine?: AgentEngine;
+  agent_workspace?: string;
+  agent_command_custom?: string;
+  agent_timeout_sec?: number;
+  terminal_shell?: TerminalShell;
+  terminal_cwd?: string;
+  terminal_ai_enabled?: boolean;
+  terminal_timeout_sec?: number;
+}
+
+export interface BalanceEntry {
+  currency: string;
+  total_balance: number | null;
+  granted_balance?: number | null;
+  topped_up_balance?: number | null;
+  total_credits?: number;
+  total_usage?: number;
+}
+
+export interface BalanceResponse {
+  ok: boolean;
+  supported?: boolean;
+  provider?: string;
+  source?: string;
+  is_available?: boolean | null;
+  balances?: BalanceEntry[];
+  currency?: string | null;
+  total_balance?: number | null;
+  granted_balance?: number | null;
+  topped_up_balance?: number | null;
+  detail?: string;
+  message: string;
+  code?: string;
+  checked_at?: number;
+}
+
+export interface SystemVoice {
+  name: string;
+  culture: string;
+  gender: string;
+  enabled?: boolean;
+}
+
+export interface SystemVoicesResponse {
+  ok: boolean;
+  voices: SystemVoice[];
+  default_voice?: string;
+  count?: number;
+  message?: string;
+}
+
+export interface SpeechTestResponse {
+  ok: boolean;
+  message: string;
+  code?: string;
+  media_type?: string;
+  bytes?: number;
+  elapsed_ms?: number;
+  sample_text?: string;
+}
+
+export interface ChatStats {
+  elapsed_ms: number;
+  gen_ms: number;
+  ttft_ms: number | null;
+  output_chars: number;
+  output_tokens: number;
+  tokens_per_sec: number;
+  speed_source: 'actual' | 'estimate' | 'none';
+  prompt_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  cache_hit_tokens: number;
+  cache_miss_tokens: number;
+  cache_total_tokens: number;
+  cache_hit_rate: number | null;
+  has_cache_data: boolean;
+  rounds: number;
+  final: boolean;
 }
 
 export interface ConfigResponse {
@@ -260,10 +434,57 @@ export interface ConfigResponse {
 }
 
 export interface EngineHealth {
-  asr: 'loading' | 'ready' | 'error';
-  tts: 'loading' | 'ready' | 'error';
+  asr: 'loading' | 'ready' | 'error' | 'unavailable';
+  tts: 'loading' | 'ready' | 'error' | 'unavailable';
   ready: boolean;
   errors: Record<string, string>;
+  tts_mode?: 'breeze' | 'system' | 'api';
+  asr_mode?: 'local' | 'api';
+  tts_label?: string;
+  asr_label?: string;
+  local_models?: { asr: boolean; tts: boolean; all: boolean; optional: boolean };
+}
+
+export interface LocalModelComponent {
+  id: 'breeze_model' | 'breeze_runtime' | 'sensevoice';
+  label: string;
+  size: number;
+  installed: boolean;
+}
+
+export interface LocalModelJob {
+  state: 'running' | 'deploying' | 'done' | 'error' | 'cancelled';
+  mode: 'breeze' | 'all' | 'sensevoice' | string;
+  include_asr?: boolean;
+  current: string | null;
+  current_label: string;
+  phase: string;
+  downloaded: number;
+  total: number;
+  percent: number;
+  overall_percent: number;
+  speed_bps: number;
+  eta_sec: number | null;
+  message: string;
+  error: string | null;
+  started_at?: number;
+  updated_at?: number;
+  finished_at?: number | null;
+  components?: string[];
+  completed?: string[];
+}
+
+export interface LocalModelsStatus {
+  ok: boolean;
+  bundled: boolean;
+  installed: { breeze: boolean; asr: boolean; all: boolean };
+  components: LocalModelComponent[];
+  job: LocalModelJob | null;
+  running: boolean;
+  paths?: { models_dir: string; breeze_dir: string };
+  total_size: number;
+  breeze_size: number;
+  asr_size: number;
 }
 
 export interface HealthResponse {
@@ -283,6 +504,7 @@ export interface BackendInfo {
   dataDir?: string;
   isPackaged?: boolean;
   appVersion?: string;
+  liteMode?: boolean;
   error?: string;
 }
 
@@ -343,6 +565,7 @@ export interface ChatMessage {
   computerSteps?: ComputerStep[];
   webSearchCalls?: WebSearchCall[];
   citations?: CitationAnnotation[];
+  stats?: ChatStats;
   error?: { message: string; code?: string };
   stopped?: boolean;
 }
@@ -390,7 +613,7 @@ export interface ToastItem {
 
 export type Theme = 'light' | 'dark';
 
-export type SettingsTabType = 'api' | 'persona' | 'voice' | 'general';
+export type SettingsTabType = 'api' | 'persona' | 'voice' | 'agent' | 'general';
 
 export type VoiceCallPhase =
   | 'off'
