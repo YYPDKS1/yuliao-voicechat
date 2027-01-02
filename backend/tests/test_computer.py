@@ -286,7 +286,7 @@ def test_computer_agent_loop_end_to_end(tmp_path: Path):
     assert len(requests) == 3
     first = requests[0]
     assert first["model"] == "deepseek-flash"
-    assert len(first["tools"]) == len(COMPUTER_TOOLS) == 13
+    assert len(first["tools"]) == len(COMPUTER_TOOLS) == 15
     sys_prompt = first["messages"][0]["content"]
     assert "电脑模式" in sys_prompt
     assert "实时语音通话" not in sys_prompt

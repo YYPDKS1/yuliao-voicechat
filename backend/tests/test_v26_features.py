@@ -55,11 +55,11 @@ class FakeEngine:
     def ensure_reference_voice(self, voice_id, wav_bytes, ref_text):
         return voice_id
 
-    def synthesize_wav(self, text, voice_id="", speed=1.0, instruction=None, custom_instruction=None, style=None, saved_voice_id=None):
+    def synthesize_wav(self, text, voice_id="", speed=1.0, instruction=None, custom_instruction=None, style=None, saved_voice_id=None, split_chars=None):
         self.synth_calls += 1
         return make_wav(0.2, 24000)
 
-    def stream_wav_chunks(self, text, voice_id="", speed=1.0, instruction=None, custom_instruction=None, cancel_event=None, style=None, saved_voice_id=None):
+    def stream_wav_chunks(self, text, voice_id="", speed=1.0, instruction=None, custom_instruction=None, cancel_event=None, style=None, saved_voice_id=None, split_chars=None):
         self.synth_calls += 1
         yield 0, make_wav(0.2, 24000), 0.2
 

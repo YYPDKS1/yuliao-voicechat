@@ -32,6 +32,7 @@ from computer import (
     COMPUTER_USE_ADDENDUM,
     MAX_MOUSE_CHANNELS,
     WindowsComputer,
+    expand_batch_steps,
     format_result_for_model,
     mouse_label,
     normalize_mouse_id,
@@ -171,6 +172,18 @@ def _tool_title(name: str, args: dict[str, Any]) -> str:
     if name == "screenshot":
         disp = _fmt_coord(args.get("display", 1))
         return f"查看屏幕（显示器 {disp}）" if disp not in ("1", "?") else "查看屏幕"
+    if name == "observe":
+        window = str(args.get("window") or "").strip()
+        query = str(args.get("query") or "").strip()
+        title = "观察界面结构"
+        if window:
+            title += f"「{window[:24]}」"
+        if query:
+            title += f"（筛选 {query[:16]}）"
+        return title
+    if name == "computer_batch":
+        steps = args.get("steps")
+        return f"批量操作（{len(steps)} 步）" if isinstance(steps, list) and steps else "批量操作"
     if name == "multi_mouse":
         actions = args.get("actions")
         count = len(actions) if isinstance(actions, list) else 0
@@ -188,6 +201,9 @@ def _tool_title(name: str, args: dict[str, Any]) -> str:
             return "重置鼠标通道"
         return "查看鼠标通道"
     if name == "mouse_click":
+        ref = str(args.get("ref") or "").strip()
+        if ref:
+            return f"{_mouse_prefix(args)}点击元素 {ref}"
         x, y = _fmt_coord(args.get("x")), _fmt_coord(args.get("y"))
         button = str(args.get("button") or "left").lower()
         try:
@@ -218,13 +234,15 @@ def _tool_title(name: str, args: dict[str, Any]) -> str:
             amount = 3
         return f"{_mouse_prefix(args)}{direction}滚动 {amount} 格"
     if name == "type_text":
+        ref = str(args.get("ref") or "").strip()
         text = args.get("text")
+        tail = f"（{ref}）" if ref else ""
         if not isinstance(text, str) or not text:
-            return "输入文字"
+            return f"填写输入框{tail}" if ref else "输入文字"
         preview = text.replace("\n", " ").strip()
         if len(preview) > 30:
             preview = preview[:30] + "…"
-        return f"输入文字“{preview}”"
+        return f"输入文字“{preview}”{tail}"
     if name == "press_key":
         key = str(args.get("key") or "").strip()
         return f"按键 {key}" if key else "按下按键"
@@ -273,6 +291,74 @@ def _screenshot_user_message(shot: dict[str, Any], caption: str) -> dict[str, An
             {"type": "image_url", "image_url": {"url": shot.get("data_url"), "detail": "high"}},
         ],
     }
+
+
+def _computer_observation_message(shot: dict[str, Any], obs: dict[str, Any] | None, caption: str) -> dict[str, Any]:
+    """Build the per-round user observation message.
+
+    Structure-first: when Windows UI Automation returns a rich actionable tree,
+    send compact text refs only (no vision tokens, much faster prefill). When
+    the tree is sparse/unavailable, fall back to the screenshot (plus tree).
+    """
+    if not isinstance(obs, dict) or not obs.get("ok") or not obs.get("tree_text"):
+        return _screenshot_user_message(shot, caption)
+    w = shot.get("width")
+    h = shot.get("height")
+    dw = shot.get("display_width") or w
+    dh = shot.get("display_height") or h
+    display = shot.get("display") or 1
+    display_count = shot.get("display_count") or 1
+    cursor = shot.get("cursor")
+    cursor_note = ""
+    if isinstance(cursor, list) and len(cursor) == 2:
+        cursor_note = f" 鼠标光标当前位于截图坐标 ({cursor[0]}, {cursor[1]})。"
+    meta = (
+        f"（显示器 {display}/{display_count}，截图尺寸 {w}×{h}，"
+        f"物理分辨率 {dw}×{dh}）。{cursor_note}"
+    )
+    header = str(obs.get("header") or "当前窗口")
+    tree = str(obs.get("tree_text") or "")
+    rules = (
+        "操作规则：元素引用 ref 只在当前这次观察快照内有效；优先用 mouse_click(ref=\"e3\") 或 "
+        "type_text(ref=\"e5\", text=\"…\") 操作匹配的元素；确定性的连续操作（点击→输入→回车等）用 "
+        "computer_batch 一次提交以减少往返；需要看真实画面或元素树里没有的内容时调用 screenshot；"
+        "每轮操作后系统会自动重新观察并给出新 ref。任务完成后直接用中文简要总结。"
+    )
+    if obs.get("rich"):
+        text = (
+            f"[系统提示] {caption}{meta}当前界面已用 Windows UI 自动化识别为结构化元素树"
+            f"（结构优先模式，本轮不附截图以降低时延；界面截图仍会显示在应用面板中）：\n\n"
+            f"{header}\n{tree}\n\n{rules}"
+        )
+        return {"role": "user", "content": text}
+    text = (
+        f"[系统提示] {caption}{meta}以下为 Windows UI 自动化识别的元素树（结构可能不完整，"
+        f"同时附上最新截图供你核对布局；元素树里的 @(x,y) 与截图坐标一致）：\n\n"
+        f"{header}\n{tree}\n\n{rules}"
+    )
+    return {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": text},
+            {"type": "image_url", "image_url": {"url": shot.get("data_url"), "detail": "high"}},
+        ],
+    }
+
+
+# Tools that change on-screen state and therefore benefit from waiting for UI settle.
+_UI_ACTION_TOOLS = {
+    "mouse_click",
+    "mouse_drag",
+    "mouse_scroll",
+    "multi_mouse",
+    "type_text",
+    "press_key",
+    "launch_app",
+    "focus_window",
+    "wait",
+    "computer_batch",
+}
+_NO_SETTLE_TOOLS = {"screenshot", "observe", "list_windows", "mouse_channels", "terminal_run"}
 
 
 def _prune_old_screenshots(messages: list[dict[str, Any]], keep: int = 2) -> list[dict[str, Any]]:
@@ -381,8 +467,22 @@ def _configure_engine_modes(engine, cfg: dict[str, Any]) -> None:
         return
     asr_local = str(cfg.get("stt_engine") or "local") == "local"
     tts_local = str(cfg.get("tts_engine") or "breeze") == "breeze"
+    set_quality = getattr(engine, "set_tts_quality", None)
+    quality = str(cfg.get("tts_model_quality") or "q8_0")
     try:
+        # Apply the weight choice while TTS is inactive or about to start so the
+        # Breeze server never boots the old weights and then restarts.
+        if tts_local and callable(set_quality):
+            try:
+                set_quality(quality)
+            except Exception as exc:
+                logger.warning("Could not switch Breeze model quality to %s: %s", quality, exc)
         configure(asr_local=asr_local, tts_local=tts_local)
+        if not tts_local and callable(set_quality):
+            try:
+                set_quality(quality)
+            except Exception as exc:
+                logger.warning("Could not record Breeze model quality %s: %s", quality, exc)
     except Exception:  # pragma: no cover - never break config saving
         logger.exception("Could not reconfigure local speech engines")
 
@@ -1055,6 +1155,84 @@ class WSConnection:
             "caption": caption,
         }
 
+    async def _observe_computer(
+        self,
+        window: str | None = None,
+        query: str | None = None,
+        max_elements: Any = 60,
+    ) -> dict[str, Any] | None:
+        fn = getattr(self.computer, "observe", None)
+        if not callable(fn):
+            return None
+        try:
+            try:
+                obs = await asyncio.to_thread(fn, window=window, query=query, max_elements=max_elements)
+            except TypeError:
+                obs = await asyncio.to_thread(fn)
+            return obs if isinstance(obs, dict) else None
+        except Exception:
+            return None
+
+    async def _settle_and_observe(self, prev_sig: str, max_wait: float, window: str | None = None) -> dict[str, Any] | None:
+        """Adaptive post-action UI settle: return once the tree changes and stabilizes."""
+        obs = await self._observe_computer(window=window)
+        if not (isinstance(obs, dict) and obs.get("ok")):
+            return obs
+        last_sig = str(obs.get("signature") or "")
+        seen_change = (not prev_sig) or last_sig != prev_sig
+        deadline = time.monotonic() + max(0.08, float(max_wait))
+        while time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+            nxt = await self._observe_computer(window=window)
+            if not (isinstance(nxt, dict) and nxt.get("ok")):
+                return nxt or obs
+            sig = str(nxt.get("signature") or "")
+            if sig != prev_sig:
+                seen_change = True
+            stable = sig == last_sig
+            obs = nxt
+            last_sig = sig
+            if seen_change and stable:
+                return nxt
+        return obs
+
+    async def _call_computer_tool(self, name: str, args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+        if name == "screenshot":
+            try:
+                return await asyncio.to_thread(self.computer.screenshot, display=args.get("display", 1))
+            except Exception as exc:  # pragma: no cover - defensive
+                return {"ok": False, "error": str(exc)}
+        if name == "observe":
+            raw_window = args.get("window")
+            raw_query = args.get("query")
+            obs = await self._observe_computer(
+                window=raw_window.strip() if isinstance(raw_window, str) and raw_window.strip() else None,
+                query=raw_query.strip() if isinstance(raw_query, str) and raw_query.strip() else None,
+                max_elements=args.get("max_elements", 60),
+            )
+            return obs if isinstance(obs, dict) else {"ok": False, "error": "当前环境不支持界面结构观察，请使用 screenshot 截图。"}
+        if name == "terminal_run":
+            if not cfg.get("terminal_ai_enabled", True):
+                return {"ok": False, "error": "用户已在设置中关闭了 AI 终端工具。"}
+            command = args.get("command")
+            if not isinstance(command, str) or not command.strip():
+                command = args.get("cmd")
+            timeout_raw = args.get("timeout")
+            if timeout_raw is None:
+                timeout_raw = cfg.get("terminal_timeout_sec", 120)
+            try:
+                timeout_val = max(5.0, min(1800.0, float(timeout_raw)))
+            except (TypeError, ValueError):
+                timeout_val = 120.0
+            try:
+                return await self.terminal.run_command(command, timeout=timeout_val)
+            except Exception as exc:  # pragma: no cover - defensive
+                return {"ok": False, "error": f"终端执行异常：{exc}"}
+        try:
+            return await asyncio.to_thread(self.computer.execute, name, args)
+        except Exception as exc:  # pragma: no cover - defensive
+            return {"ok": False, "error": str(exc)}
+
     async def _run_computer_chat(
         self,
         rid: str,
@@ -1152,7 +1330,17 @@ class WSConnection:
             if not shot.get("ok"):
                 raise LLMError(f"无法截取屏幕：{shot.get('error') or '未知错误'}", "computer_error")
             await self.send(self._shot_event(rid, shot, "当前屏幕"))
-            history.append(_screenshot_user_message(shot, "这是用户电脑的当前屏幕截图（初始画面）。"))
+            initial_obs = await self._observe_computer()
+            history.append(
+                _computer_observation_message(shot, initial_obs, "这是用户电脑的当前画面（初始观察）。")
+            )
+            has_observe = callable(getattr(self.computer, "observe", None))
+            last_sig = (
+                str(initial_obs.get("signature") or "")
+                if isinstance(initial_obs, dict) and initial_obs.get("ok")
+                else ""
+            )
+            observe_target: str | None = None
 
             step_counter = 0
             rounds = 0
@@ -1246,6 +1434,8 @@ class WSConnection:
                 history.append(assistant_msg)
 
                 last_shot: dict[str, Any] | None = None
+                round_tools: list[str] = []
+                round_observe: dict[str, Any] | None = None
                 for call in valid_calls:
                     fn = call["function"]
                     name = str(fn.get("name") or "").strip()
@@ -1269,37 +1459,61 @@ class WSConnection:
                     t0 = time.perf_counter()
                     if parse_err:
                         result: dict[str, Any] = {"ok": False, "error": parse_err}
-                    elif name == "screenshot":
-                        try:
-                            result = await asyncio.to_thread(
-                                self.computer.screenshot,
-                                display=(args or {}).get("display", 1),
-                            )
-                        except Exception as exc:  # pragma: no cover - defensive
-                            result = {"ok": False, "error": str(exc)}
-                    elif name == "terminal_run":
-                        if not cfg.get("terminal_ai_enabled", True):
-                            result = {"ok": False, "error": "用户已在设置中关闭了 AI 终端工具。"}
+                    elif name == "computer_batch":
+                        batch_steps, batch_err = expand_batch_steps((args or {}).get("steps"))
+                        if batch_err or batch_steps is None:
+                            result = {"ok": False, "error": batch_err or "批量参数无效"}
                         else:
-                            command = (args or {}).get("command")
-                            if not isinstance(command, str) or not command.strip():
-                                command = (args or {}).get("cmd")
-                            timeout_raw = (args or {}).get("timeout")
-                            if timeout_raw is None:
-                                timeout_raw = cfg.get("terminal_timeout_sec", 120)
-                            try:
-                                timeout_val = max(5.0, min(1800.0, float(timeout_raw)))
-                            except (TypeError, ValueError):
-                                timeout_val = 120.0
-                            try:
-                                result = await self.terminal.run_command(command, timeout=timeout_val)
-                            except Exception as exc:  # pragma: no cover - defensive
-                                result = {"ok": False, "error": f"终端执行异常：{exc}"}
+                            sub_results: list[dict[str, Any]] = []
+                            failed_step = 0
+                            first_error = ""
+                            for si, (sub_name, sub_args) in enumerate(batch_steps, start=1):
+                                sub_res = await self._call_computer_tool(sub_name, sub_args, cfg)
+                                sub_ok = bool(sub_res.get("ok"))
+                                sub_results.append(
+                                    {
+                                        "step": si,
+                                        "tool": sub_name,
+                                        "ok": sub_ok,
+                                        "summary": str(
+                                            sub_res.get("summary") or sub_res.get("error") or ("完成" if sub_ok else "失败")
+                                        )[:80],
+                                    }
+                                )
+                                if not sub_ok:
+                                    failed_step = si
+                                    first_error = str(sub_res.get("error") or "操作失败")
+                                    break
+                                if sub_name in ("mouse_click", "type_text", "press_key") and si < len(batch_steps):
+                                    await asyncio.sleep(0.04)
+                            if failed_step:
+                                result = {
+                                    "ok": False,
+                                    "error": f"批量操作第 {failed_step} 步失败：{first_error}",
+                                    "results": sub_results,
+                                }
+                            else:
+                                joined = " → ".join(str(r.get("summary") or "") for r in sub_results)
+                                result = {
+                                    "ok": True,
+                                    "summary": f"批量完成 {len(batch_steps)} 步",
+                                    "message": f"批量操作已完成（{len(batch_steps)} 步）：{joined}",
+                                    "results": sub_results,
+                                }
+                        round_tools.append("computer_batch")
                     else:
-                        try:
-                            result = await asyncio.to_thread(self.computer.execute, name, args or {})
-                        except Exception as exc:  # pragma: no cover - defensive
-                            result = {"ok": False, "error": str(exc)}
+                        result = await self._call_computer_tool(name, args or {}, cfg)
+                        if name in ("launch_app", "focus_window") and result.get("ok"):
+                            observe_target = None
+                        if name == "observe" and result.get("ok"):
+                            round_observe = result
+                            raw_win = (args or {}).get("window")
+                            if isinstance(raw_win, str) and raw_win.strip():
+                                observe_target = raw_win.strip()
+                            elif raw_win in (None, ""):
+                                observe_target = None
+                        else:
+                            round_tools.append(name)
                     elapsed = int(round((time.perf_counter() - t0) * 1000))
                     ok = bool(result.get("ok"))
                     title = str(result.get("summary") or provisional_title) if ok else provisional_title
@@ -1325,14 +1539,45 @@ class WSConnection:
                         last_shot = result
 
                 rounds += 1
-                if last_shot is not None:
+                ui_changed = any(t in _UI_ACTION_TOOLS for t in round_tools)
+                needs_settle = ui_changed and any(t != "wait" for t in round_tools)
+                launch_like = any(t in ("launch_app", "focus_window") for t in round_tools)
+                if needs_settle and has_observe and last_sig:
+                    obs = await self._settle_and_observe(
+                        last_sig,
+                        0.95 if launch_like else 0.22,
+                        window=observe_target,
+                    )
+                elif round_observe is not None and not ui_changed:
+                    obs = round_observe
+                else:
+                    obs = await self._observe_computer(window=observe_target) if has_observe else None
+
+                if last_shot is not None and not ui_changed:
                     shot = last_shot
+                elif not ui_changed and isinstance(shot, dict) and shot.get("ok"):
+                    pass  # screen unchanged; reuse last screenshot to save capture time
                 else:
                     shot = await asyncio.to_thread(self.computer.screenshot)
-                if not shot.get("ok"):
-                    raise LLMError(f"无法截取屏幕：{shot.get('error') or '未知错误'}", "computer_error")
+                    if not shot.get("ok"):
+                        raise LLMError(f"无法截取屏幕：{shot.get('error') or '未知错误'}", "computer_error")
                 await self.send(self._shot_event(rid, shot, "操作后屏幕"))
-                history.append(_screenshot_user_message(shot, "以上工具已执行完毕。这是操作后的最新屏幕截图。"))
+                if round_observe is not None and not ui_changed:
+                    history.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "[系统提示] 界面观察已刷新，请直接使用上面工具结果中的最新元素引用继续操作；"
+                                "需要看真实画面时可调用 screenshot。"
+                            ),
+                        }
+                    )
+                else:
+                    history.append(
+                        _computer_observation_message(shot, obs, "以上工具已执行完毕。这是操作后的最新界面观察。")
+                    )
+                if isinstance(obs, dict) and obs.get("ok"):
+                    last_sig = str(obs.get("signature") or "")
 
                 if rounds >= max_steps:
                     history.append(
@@ -1462,6 +1707,7 @@ class WSConnection:
                         style=params["style"],
                         cancel_event=cancel_event,
                         saved_voice_id=params["saved_voice_id"],
+                        split_chars=int(cfg.get("tts_input_chars") or 300),
                     ):
                         if cancel_event.is_set():
                             break
@@ -1582,6 +1828,11 @@ def create_app(
             availability = {}
         current_cfg = store.get()
         patch: dict[str, Any] = {}
+        if mode == "breeze_f16" and availability.get("tts"):
+            if current_cfg.get("tts_model_quality") != "f16":
+                patch["tts_model_quality"] = "f16"
+            if str(current_cfg.get("tts_engine") or "") != "breeze":
+                patch["tts_engine"] = "breeze"
         if availability.get("tts") and str(current_cfg.get("tts_engine") or "") != "breeze":
             patch["tts_engine"] = "breeze"
         if availability.get("asr") and mode in ("all", "sensevoice") and str(current_cfg.get("stt_engine") or "") != "local":
@@ -1962,6 +2213,7 @@ def create_app(
                 params["custom_instruction"],
                 params["style"],
                 params["saved_voice_id"],
+                split_chars=int(cfg.get("tts_input_chars") or 300),
             )
             return wav, "audio/wav"
 
@@ -2049,10 +2301,16 @@ def create_app(
             "voice_id",
             "voice_style",
             "voice_instruction",
+            "tts_model_quality",
             "asr_language",
         ):
             if key in data and isinstance(data[key], str):
                 cfg[key] = data[key].strip()
+        if "tts_input_chars" in data:
+            try:
+                cfg["tts_input_chars"] = max(80, min(600, int(round(float(data["tts_input_chars"])))))
+            except (TypeError, ValueError):
+                pass
         if "voice_speed" in data:
             try:
                 cfg["voice_speed"] = max(0.6, min(1.8, float(data["voice_speed"])))

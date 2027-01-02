@@ -1,16 +1,16 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN" class="no-js" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>电脑模式 — 语聊 VoiceChat</title>
-  <meta name="description" content="语聊 VoiceChat 的电脑模式：AI 看见屏幕并替你操作电脑；13 个电脑工具、最多 40 路多鼠标并发、透明桌面浮层，以及应用自带的持久 PowerShell / CMD 终端。">
+  <meta name="description" content="语聊 VoiceChat 的电脑模式：AI 看见屏幕并替你操作电脑；Windows UIA 结构优先观察、15 个电脑工具、最多 40 路多鼠标并发、透明桌面浮层，以及应用自带的持久 PowerShell / CMD 终端。">
   <meta name="theme-color" content="#ffffff">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:site_name" content="语聊 VoiceChat">
   <meta property="og:title" content="电脑模式 — 语聊 VoiceChat">
-  <meta property="og:description" content="看见屏幕，也替你动手。13 个电脑工具、40 路多鼠标并发与持久终端。">
+  <meta property="og:description" content="看见屏幕，也替你动手。UIA 结构优先、15 个电脑工具、40 路多鼠标并发与持久终端。">
   <meta property="og:url" content="https://yypdks1.github.io/yuliao-voicechat/computer.html">
   <meta property="og:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/computer-running.png">
   <link rel="canonical" href="https://yypdks1.github.io/yuliao-voicechat/computer.html">
@@ -70,7 +70,7 @@
         <a href="changelog.html">更新日志 <span>07</span></a>
       </nav>
       <div class="mobile-menu-foot">
-        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.8.0 <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.9.0 <span class="arr" aria-hidden="true">→</span></a>
         <a class="btn btn-ghost btn-block" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
       </div>
     </div>
@@ -82,9 +82,10 @@
         <div class="page-hero-copy" data-stagger>
           <p class="kicker reveal"><span>03</span> 电脑模式</p>
           <h1 class="reveal">看见屏幕，<br><span class="grad-text">也替你动手。</span></h1>
-          <p class="lead reveal">开启电脑模式后，语聊会截取当前屏幕交给 AI 判断；每执行一步操作就重新截图，直到完成任务并用自然语言总结结果。13 个工具、40 路多鼠标并发，还有内置终端。</p>
+          <p class="lead reveal">开启电脑模式后，语聊会先读当前窗口的 UI 自动化结构，再决定下一步；原生界面只发紧凑文本树，稀疏界面自动回退截图。每步操作后自适应等待并重新观察，直到完成任务并用自然语言总结结果。15 个工具、40 路多鼠标并发，还有内置终端。</p>
           <div class="jump-links reveal">
-            <a href="#tools">13 个工具</a>
+            <a href="#tools">15 个工具</a>
+            <a href="#structure">结构优先</a>
             <a href="#mice">40 路多鼠标</a>
             <a href="#terminal">持久终端</a>
             <a href="#safety">安全边界</a>
@@ -112,19 +113,21 @@
     <section class="section" id="tools">
       <div class="container">
         <header class="section-head reveal">
-          <p class="kicker"><span>13 Tools</span> 电脑工具</p>
-          <h2>13 个工具，<br>像一只手一样自然。</h2>
-          <p class="section-lede">从截屏、点击、输入，到并发鼠标与终端命令。每一步操作都会自动重新截图，让模型看见结果再决定下一步；最多 30 步后总结。</p>
+          <p class="kicker"><span>15 Tools</span> 电脑工具</p>
+          <h2>15 个工具，<br>像一只手一样自然。</h2>
+          <p class="section-lede">从截屏、点击、输入，到 UIA 结构观察、语义操作、并发鼠标与终端命令。原生界面优先读取可访问性树，界面稀疏时自动回退截图；每步操作后自适应等待，最多 30 步后总结。</p>
         </header>
 
         <div class="tool-grid">
           <article class="tool"><span class="t-code">screenshot</span><span class="t-name">重新截图</span><p class="t-desc">重新截取当前显示器，或切换到指定显示器。</p></article>
-          <article class="tool"><span class="t-code">mouse_click</span><span class="t-name">鼠标点击</span><p class="t-desc">左 / 右 / 中键、双击、三击，支持指定主/子鼠标。</p></article>
+          <article class="tool"><span class="t-badge">2.9.0</span><span class="t-code">observe</span><span class="t-name">结构观察</span><p class="t-desc">读取窗口 UIA 可访问性树，返回带唯一引用的交互元素。</p></article>
+          <article class="tool"><span class="t-badge">2.9.0</span><span class="t-code">computer_batch</span><span class="t-name">批量操作</span><p class="t-desc">一次提交最多 12 个连续步骤，在一个模型往返内顺序执行。</p></article>
+          <article class="tool"><span class="t-code">mouse_click</span><span class="t-name">鼠标点击</span><p class="t-desc">左 / 右 / 中键、双击、三击；支持 ref 语义点击与主/子鼠标。</p></article>
           <article class="tool"><span class="t-code">mouse_drag</span><span class="t-name">鼠标拖动</span><p class="t-desc">按住并拖动到目标位置，可指定鼠标通道。</p></article>
           <article class="tool"><span class="t-code">mouse_scroll</span><span class="t-name">滚轮滚动</span><p class="t-desc">在指定位置滚动页面或列表。</p></article>
           <article class="tool"><span class="t-code">multi_mouse</span><span class="t-name">多鼠标并发</span><p class="t-desc">一次并发执行最多 40 个 move / click / drag / scroll。</p></article>
           <article class="tool"><span class="t-code">mouse_channels</span><span class="t-name">鼠标通道</span><p class="t-desc">查看、配置或重置 40 路主/子鼠标通道。</p></article>
-          <article class="tool"><span class="t-code">type_text</span><span class="t-name">输入文字</span><p class="t-desc">直接注入中英文、数字、符号与换行。</p></article>
+          <article class="tool"><span class="t-code">type_text</span><span class="t-name">输入文字</span><p class="t-desc">直接注入中英文、数字、符号与换行；支持 ref 直接写入输入框。</p></article>
           <article class="tool"><span class="t-code">press_key</span><span class="t-name">快捷键</span><p class="t-desc">单键与组合键，如 ctrl+c、alt+tab、win+r。</p></article>
           <article class="tool"><span class="t-code">list_windows</span><span class="t-name">窗口列表</span><p class="t-desc">列出当前可见窗口，找到要操作的目标。</p></article>
           <article class="tool"><span class="t-code">focus_window</span><span class="t-name">切换窗口</span><p class="t-desc">把目标窗口切到前台。</p></article>
@@ -132,7 +135,47 @@
           <article class="tool"><span class="t-code">wait</span><span class="t-name">等待</span><p class="t-desc">等待界面响应或加载完成。</p></article>
           <article class="tool"><span class="t-badge">2.8.0</span><span class="t-code">terminal_run</span><span class="t-name">终端命令</span><p class="t-desc">执行命令，返回退出码、耗时与输出；可在设置中单独关闭。</p></article>
         </div>
-        <p class="fineprint reveal" style="margin-top: 18px">截图会发送到你配置的模型服务接口用于识别界面；开启前请先关闭屏幕上的密码、验证码等敏感内容。</p>
+        <p class="fineprint reveal" style="margin-top: 18px">截图和 / 或 UIA 可访问性树（可能包含窗口文字）会发送到你配置的模型服务接口用于识别界面；开启前请先关闭或遮挡屏幕上的密码、验证码等敏感内容。</p>
+      </div>
+    </section>
+
+    <section class="section" id="structure">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="kicker"><span>2.9.0</span> Structure first</p>
+          <h2>先读界面结构，<br>再决定怎么动手。</h2>
+          <p class="section-lede">参考 dsh-computer-use 的思路：能读到控件时，不再反复截图猜坐标。原生应用元素丰富时只把紧凑文本树交给模型；界面稀疏（如 Chromium 页面）时自动回退「树 + 截图」，原有视觉能力完整保留。</p>
+        </header>
+
+        <div class="bento">
+          <article class="bento-card span-4 reveal">
+            <p class="kicker"><span>Observe</span></p>
+            <h3>UI 自动化观察</h3>
+            <p><code>observe</code> 读取活动窗口或指定窗口 / 进程的可访问性树，返回按钮、输入框、复选框、标签页、菜单项等交互元素，最多 100 个、扫描上限 1800 节点。</p>
+            <ul class="checks checks--compact">
+              <li>原生应用元素丰富时只发送文本树</li>
+              <li>元素稀疏时自动回退「树 + 截图」</li>
+            </ul>
+          </article>
+          <article class="bento-card span-4 reveal">
+            <p class="kicker"><span>Refs &amp; Actions</span></p>
+            <h3>唯一引用，语义动作</h3>
+            <p>每次观察分配 <code>e1</code>、<code>e2</code>… 引用，45 秒内有效；<code>mouse_click</code> / <code>type_text</code> 传入 <code>ref</code> 时优先走 Invoke / Select / Toggle / Expand 或 ValuePattern 写入，不移动鼠标即可完成。</p>
+            <ul class="checks checks--compact">
+              <li>语义动作不可用时回退真实点击 / 键盘输入</li>
+              <li>子鼠标保留真实视觉移动，兼容 40 路</li>
+            </ul>
+          </article>
+          <article class="bento-card span-4 reveal">
+            <p class="kicker"><span>Batch &amp; Wait</span></p>
+            <h3>批量步骤，自适应等待</h3>
+            <p><code>computer_batch</code> 一次提交最多 12 个连续步骤，在一个模型往返内顺序执行；每步后按界面签名轮询，普通动作最多约 0.22 秒、启动 / 切换窗口最多约 0.95 秒。</p>
+            <ul class="checks checks--compact">
+              <li>只读轮次复用截图，操作后才刷新</li>
+              <li>某步失败立即停止并返回已执行结果与失败步骤</li>
+            </ul>
+          </article>
+        </div>
       </div>
     </section>
 
@@ -211,7 +254,7 @@
           <article class="safety reveal">
             <span class="s-num">01 / CONFIRM</span>
             <h3>开启前确认</h3>
-            <p>电脑模式会先说明「会看屏幕、会操作鼠标键盘、可随时停止」，确认后才开启。删除、发送、付款、改密码等敏感操作会先向你确认。</p>
+            <p>电脑模式会先说明「会读取界面结构与屏幕截图、会操作鼠标键盘、可随时停止」，确认后才开启。删除、发送、付款、改密码等敏感操作会先向你确认。</p>
           </article>
           <article class="safety reveal">
             <span class="s-num">02 / OBSERVE</span>
@@ -279,7 +322,7 @@
       </div>
       <div class="footer-bottom">
         <p>© 2026–2027 VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可</p>
-        <p>v2.8.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
+        <p>v2.9.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
       </div>
     </div>
   </footer>

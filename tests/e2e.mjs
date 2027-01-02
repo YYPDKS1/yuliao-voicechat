@@ -1609,9 +1609,11 @@ async function main() {
         compReqs.map((r) => ({ imgs: r.image_count, tools: r.tool_count, user: r.last_user.slice(0, 24) })),
       );
       assert.equal(compReqs.length, 3, 'expected 3 model rounds for computer mode');
-      assert.deepEqual(compReqs.map((r) => r.image_count), [1, 2, 2]);
+      // 2.9.0 structure-first mode reuses the latest screenshot instead of
+      // accumulating every earlier screenshot in the conversation history.
+      assert.deepEqual(compReqs.map((r) => r.image_count), [1, 1, 1]);
       assert.deepEqual(compReqs.map((r) => r.tool_count), [0, 1, 2]);
-      assert.match(compReqs[0].last_user, /初始画面/);
+      assert.match(compReqs[0].last_user, /初始画面|初始观察/);
       assert.equal(compReqs[0].thinking, false);
 
       // The real launch_app tool opened the Calculator app on this PC.
@@ -1720,7 +1722,7 @@ async function main() {
       assert.ok(mmReq, 'multi_mouse tool schema should be sent to the model');
       assert.ok(mmReq.tool_names.includes('mouse_channels'));
       assert.ok(mmReq.tool_names.includes('terminal_run'));
-      assert.equal(mmReq.tool_names.length, 13);
+      assert.equal(mmReq.tool_names.length, 15);
     });
     assert.deepEqual(run4.pageErrors, [], `page errors in run 4: ${run4.pageErrors.join(' | ')}`);
   } catch (err) {

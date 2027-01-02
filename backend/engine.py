@@ -37,12 +37,43 @@ logger = logging.getLogger("voicechat.engine")
 ASR_DIR_NAME = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
 BREEZE_SERVER_NAME = "breeze-server.exe"
 BREEZE_MODEL_NAME = "breeze-tts-2-q8_0.gguf"
+BREEZE_F16_MODEL_NAME = "breeze-tts-2-f16.gguf"
+BREEZE_MODEL_FILES = {"q8_0": BREEZE_MODEL_NAME, "f16": BREEZE_F16_MODEL_NAME}
 BREEZE_CFG_SCALE = 3.0
 BREEZE_SEED = 42
 BREEZE_SPLIT_CHARS = 300
+BREEZE_SPLIT_CHARS_MIN = 80
+BREEZE_SPLIT_CHARS_MAX = 600
 BREEZE_SAMPLE_RATE = 24000
 BREEZE_READY_TIMEOUT = 180.0
 TTS_TEXT_LIMIT = 2400
+
+
+def normalize_tts_split_chars(value: int | float | str | None, default: int = BREEZE_SPLIT_CHARS) -> int:
+    """Clamp the per-request Breeze split length (number of characters per pass)."""
+    if value is None or value == "":
+        return default
+    try:
+        chars = int(round(float(value)))
+    except (TypeError, ValueError):
+        return default
+    return max(BREEZE_SPLIT_CHARS_MIN, min(BREEZE_SPLIT_CHARS_MAX, chars))
+
+
+def _detect_nvidia_vram_mb() -> int | None:
+    """Best-effort total VRAM of the largest NVIDIA GPU (used to pick te-cpu mode)."""
+    try:
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            timeout=3,
+            creationflags=flags,
+            stderr=subprocess.DEVNULL,
+        )
+        values = [int(line.strip()) for line in out.decode("utf-8", errors="ignore").splitlines() if line.strip().isdigit()]
+        return max(values) if values else None
+    except Exception:
+        return None
 
 # Lite installer: the app ships without local speech models so it stays small.
 # Components can be downloaded later (one click in Settings -> Voice), and local
@@ -262,6 +293,7 @@ class SpeechEngine:
         self.raw_models_dir = Path(models_dir)
         self.raw_breeze_dir = Path(breeze_dir) if breeze_dir else Path(__file__).resolve().parent / "breeze"
         self.lite = False
+        self.tts_quality = "q8_0"
         self.asr_dir: Path | None = None
         self.tts_model_path: Path | None = None
         self.breeze_server_path: Path | None = None
@@ -334,13 +366,23 @@ class SpeechEngine:
         raise EngineError("未找到 SenseVoice 语音识别模型，请确认 models 目录完整")
 
     def _locate_tts_model(self) -> Path:
-        preferred = self.models_dir / BREEZE_MODEL_NAME
-        if preferred.is_file():
-            return preferred
+        # Preferred quality (f16) first when requested; otherwise Q8_0 is the
+        # safe default and F16 is only used when Q8_0 is absent.
+        candidates: list[Path] = []
+        if self.tts_quality == "f16":
+            candidates.append(self.models_dir / BREEZE_F16_MODEL_NAME)
+        candidates.append(self.models_dir / BREEZE_MODEL_NAME)
+        if self.tts_quality != "f16":
+            candidates.append(self.models_dir / BREEZE_F16_MODEL_NAME)
+        for cand in candidates:
+            if cand.is_file():
+                return cand
         for cand in sorted(self.models_dir.glob("breeze-tts-2-*.gguf")):
             if cand.is_file():
                 return cand
-        raise EngineError("未找到 Breeze TTS 2 语音合成模型（breeze-tts-2-q8_0.gguf），请确认 models 目录完整")
+        raise EngineError(
+            "未找到 Breeze TTS 2 语音合成模型（breeze-tts-2-q8_0.gguf 或 breeze-tts-2-f16.gguf），请确认 models 目录完整"
+        )
 
     def _locate_breeze_server(self) -> Path:
         raw = self.raw_breeze_dir
@@ -512,6 +554,46 @@ class SpeechEngine:
                     proc, self._breeze_proc = self._breeze_proc, None
                 self._terminate_proc(proc)
 
+    def set_tts_quality(self, quality: str) -> None:
+        """Select Breeze weights (q8_0 / f16) and hot-restart the server if running.
+
+        Called before configure_local() at startup (path swap only), and again
+        when the user switches quality or finishes downloading F16.
+        """
+        quality = str(quality or "q8_0").strip().lower()
+        if quality not in BREEZE_MODEL_FILES:
+            quality = "q8_0"
+        with self._start_lock:
+            if self._closed or quality == self.tts_quality:
+                return
+            if quality == "f16" and not (self.models_dir / BREEZE_F16_MODEL_NAME).is_file():
+                raise EngineError("F16 参考级模型尚未下载，请先在「本地模型」中下载")
+            prev_path = self.tts_model_path
+            self.tts_quality = quality
+            self._refresh_local_paths(raise_on_error=False)
+            if self.tts_model_path == prev_path:
+                return
+            if not self.tts_available:
+                self.tts_state = "unavailable"
+                self.errors["tts"] = self._local_missing.get("tts") or LITE_TTS_MISSING_MSG
+                self._tts_event = threading.Event()
+                self._tts_event.set()
+                return
+            active = self._breeze_proc is not None or self._tts_loading or self.tts_state == "ready"
+            if not active:
+                return
+            self._tts_gen += 1
+            self._tts_loading = False
+            self._breeze_url = None
+            with self._proc_lock:
+                proc, self._breeze_proc = self._breeze_proc, None
+            self._terminate_proc(proc)
+            self.tts_state = "loading"
+            self.errors.pop("tts", None)
+            self._tts_event = threading.Event()
+            logger.info("Switching Breeze TTS 2 weights to %s (%s)", quality, self.tts_model_path)
+            self._begin_tts_load_locked()
+
     def _begin_asr_load_locked(self) -> None:
         self._asr_gen += 1
         gen = self._asr_gen
@@ -610,11 +692,24 @@ class SpeechEngine:
             ]
             if self.tts_cpu:
                 cmd.append("--cpu")
+            te_cpu = False
+            if not self.tts_cpu and self.tts_model_path.name == BREEZE_F16_MODEL_NAME:
+                env_te = os.environ.get("VOICECHAT_BREEZE_TE_CPU", "").strip()
+                if env_te == "1":
+                    te_cpu = True
+                elif env_te != "0":
+                    vram_mb = _detect_nvidia_vram_mb()
+                    # F16 weights use ~6.5 GB VRAM; on 8/10 GB cards keep ~1 GB
+                    # headroom by running the text encoder on CPU (+~0.7s/chunk).
+                    te_cpu = vram_mb is not None and vram_mb <= 10240
+            if te_cpu:
+                cmd.append("--te-cpu")
             logger.info(
-                "Starting Breeze TTS 2 server on 127.0.0.1:%s (model=%s, cpu=%s)",
+                "Starting Breeze TTS 2 server on 127.0.0.1:%s (model=%s, cpu=%s, te_cpu=%s)",
                 port,
                 self.tts_model_path,
                 self.tts_cpu,
+                te_cpu,
             )
             creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             proc = subprocess.Popen(
@@ -748,6 +843,8 @@ class SpeechEngine:
             "tts": self.tts_state,
             "ready": self.asr_state == "ready" and self.tts_state == "ready",
             "errors": dict(self.errors),
+            "tts_quality": self.tts_quality,
+            "tts_model": self.tts_model_path.name if self.tts_model_path is not None else None,
         }
 
     # ------------------------------------------------------------------ ASR
@@ -1020,6 +1117,7 @@ class SpeechEngine:
         direction: str,
         cancel_event: threading.Event | None = None,
         anchor_override: str | None = None,
+        split_chars: int | None = None,
     ) -> Iterator[tuple[bytes, int]]:
         self.wait_tts()
         if not self._acquire_tts_slot(cancel_event):
@@ -1054,7 +1152,7 @@ class SpeechEngine:
                 "text": cleaned_text,
                 "cfg_scale": f"{BREEZE_CFG_SCALE:g}",
                 "seed": str(BREEZE_SEED),
-                "split_chars": str(BREEZE_SPLIT_CHARS),
+                "split_chars": str(normalize_tts_split_chars(split_chars)),
             }
             if anchor_id:
                 # Saved voice = fixed timbre; instruction = delivery style only.
@@ -1092,6 +1190,7 @@ class SpeechEngine:
         cancel_event: threading.Event | None = None,
         style: str | None = None,
         saved_voice_id: str | None = None,
+        split_chars: int | None = None,
     ) -> Iterator[tuple[int, bytes, float]]:
         """Stream WAV chunks for a reply while keeping one stable timbre.
 
@@ -1110,7 +1209,12 @@ class SpeechEngine:
         seq = 0
         yielded = False
         for pcm, sample_rate in self._synthesize_stream(
-            cleaned, base_instruction, direction, cancel_event, anchor_override=saved_voice_id
+            cleaned,
+            base_instruction,
+            direction,
+            cancel_event,
+            anchor_override=saved_voice_id,
+            split_chars=split_chars,
         ):
             yielded = True
             duration = (len(pcm) // 2) / float(sample_rate)
@@ -1131,6 +1235,7 @@ class SpeechEngine:
         custom_instruction: str | None = None,
         style: str | None = None,
         saved_voice_id: str | None = None,
+        split_chars: int | None = None,
     ) -> bytes:
         cleaned = limit_text(text or "", TTS_TEXT_LIMIT)
         if not cleaned:
@@ -1141,7 +1246,12 @@ class SpeechEngine:
         parts: list[bytes] = []
         sample_rate = BREEZE_SAMPLE_RATE
         for pcm, sample_rate in self._synthesize_stream(
-            cleaned, base_instruction, direction, None, anchor_override=saved_voice_id
+            cleaned,
+            base_instruction,
+            direction,
+            None,
+            anchor_override=saved_voice_id,
+            split_chars=split_chars,
         ):
             parts.append(pcm)
         if not parts:

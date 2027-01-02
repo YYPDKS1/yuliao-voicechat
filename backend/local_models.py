@@ -31,6 +31,14 @@ BREEZE_MODEL_URLS = (
     "https://modelscope.cn/api/v1/models/tardigrade4ai/Breeze-TTS-2.cpp/repo?Revision=master&FilePath=breeze-tts-2-q8_0.gguf",
 )
 
+# Optional reference-quality upgrade: full F16 weights (no quantization).
+BREEZE_F16_FILE = "breeze-tts-2-f16.gguf"
+BREEZE_F16_SIZE = 6_279_630_784
+BREEZE_F16_SHA256 = "db740cd464d75f2635a891586f083c5b466fd63542bebd957fe7890324b04c35"
+BREEZE_F16_URLS = (
+    "https://modelscope.cn/api/v1/models/tardigrade4ai/Breeze-TTS-2.cpp/repo?Revision=master&FilePath=breeze-tts-2-f16.gguf",
+)
+
 BREEZE_RUNTIME_SIZE = 72_930_161
 BREEZE_RUNTIME_SHA256 = "63fb117e5c6b04e33ac513d6ca80c621d01bdbdebcf7a8486f872d181ae3c88f"
 BREEZE_RUNTIME_URLS = (
@@ -49,16 +57,19 @@ COMPONENT_LABELS = {
     "breeze_model": "Breeze TTS 2 权重（Q8_0 GGUF）",
     "breeze_runtime": "Breeze TTS 2 运行库（Vulkan）",
     "sensevoice": "SenseVoice 语音识别模型",
+    "breeze_model_f16": "Breeze TTS 2 权重（F16 参考级）",
 }
 COMPONENT_SIZES = {
     "breeze_model": BREEZE_MODEL_SIZE,
     "breeze_runtime": BREEZE_RUNTIME_SIZE,
     "sensevoice": SENSEVOICE_SIZE,
+    "breeze_model_f16": BREEZE_F16_SIZE,
 }
 MODE_COMPONENTS = {
     "breeze": ("breeze_model", "breeze_runtime"),
     "all": ("breeze_model", "breeze_runtime", "sensevoice"),
     "sensevoice": ("sensevoice",),
+    "breeze_f16": ("breeze_model_f16",),
 }
 
 
@@ -114,6 +125,7 @@ class LocalModelManager:
             "breeze_model": BREEZE_MODEL_URLS,
             "breeze_runtime": BREEZE_RUNTIME_URLS,
             "sensevoice": SENSEVOICE_URLS,
+            "breeze_model_f16": BREEZE_F16_URLS,
         }
         if urls:
             self._urls.update(urls)
@@ -124,6 +136,7 @@ class LocalModelManager:
             "breeze_model": BREEZE_MODEL_SHA256,
             "breeze_runtime": BREEZE_RUNTIME_SHA256,
             "sensevoice": SENSEVOICE_SHA256,
+            "breeze_model_f16": BREEZE_F16_SHA256,
         }
         if sha256:
             self._sha.update(sha256)
@@ -151,6 +164,13 @@ class LocalModelManager:
         except OSError:
             return False
 
+    def _breeze_f16_installed(self) -> bool:
+        path = self.models_dir / BREEZE_F16_FILE
+        try:
+            return path.is_file() and path.stat().st_size == self._sizes["breeze_model_f16"]
+        except OSError:
+            return False
+
     def _sensevoice_installed(self) -> bool:
         try:
             folder = self.models_dir / ASYNC_DIR_NAME
@@ -168,6 +188,8 @@ class LocalModelManager:
             return self._breeze_runtime_installed()
         if component == "sensevoice":
             return self._sensevoice_installed()
+        if component == "breeze_model_f16":
+            return self._breeze_f16_installed()
         return False
 
     def installed_map(self) -> dict[str, bool]:
@@ -190,15 +212,24 @@ class LocalModelManager:
                 )
             job = dict(self._job) if self._job else None
             running = bool(self._thread is not None and self._thread.is_alive())
+            f16_id = "breeze_model_f16"
+            f16_model = {
+                "id": f16_id,
+                "label": COMPONENT_LABELS[f16_id],
+                "size": self._sizes[f16_id],
+                "installed": self.is_installed(f16_id),
+            }
+            base_total = sum(self._sizes[cid] for cid in ("breeze_model", "breeze_runtime", "sensevoice"))
             return {
                 "ok": True,
                 "bundled": self.bundled,
                 "installed": installed,
                 "components": components,
+                "f16_model": f16_model,
                 "job": job,
                 "running": running,
                 "paths": {"models_dir": str(self.models_dir), "breeze_dir": str(self.breeze_dir)},
-                "total_size": sum(self._sizes.values()),
+                "total_size": base_total,
                 "breeze_size": self._sizes["breeze_model"] + self._sizes["breeze_runtime"],
                 "asr_size": self._sizes["sensevoice"],
             }
@@ -211,6 +242,8 @@ class LocalModelManager:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 raise ModelDownloadError("本地模型正在下载中，请稍候")
+            if mode == "breeze_f16" and not self.installed_map()["breeze"]:
+                raise ModelDownloadError("请先下载并部署 Breeze TTS 2 标准版，再升级 F16 参考级音质")
             pending = [cid for cid in MODE_COMPONENTS[mode] if not self.is_installed(cid)]
             total = sum(self._sizes[cid] for cid in pending)
             now = time.time()
@@ -369,6 +402,8 @@ class LocalModelManager:
                     self._install_breeze_runtime(cid, comp_size, done_bytes, total)
                 elif cid == "sensevoice":
                     self._install_sensevoice(cid, comp_size, done_bytes, total)
+                elif cid == "breeze_model_f16":
+                    self._install_breeze_f16(cid, comp_size, done_bytes, total)
                 completed.append(cid)
                 done_bytes += comp_size
             self._update_job(
@@ -388,7 +423,12 @@ class LocalModelManager:
             self._deploy(mode)
             now = time.time()
             include_asr = mode in ("all", "sensevoice")
-            done_msg = "Breeze TTS 2 与 SenseVoice 已部署完成，本地语音引擎正在加载" if include_asr else "Breeze TTS 2 已部署完成，本地语音引擎正在加载"
+            if mode == "breeze_f16":
+                done_msg = "Breeze TTS 2 F16 参考级音质已部署完成，正在切换到 F16 模型"
+            elif include_asr:
+                done_msg = "Breeze TTS 2 与 SenseVoice 已部署完成，本地语音引擎正在加载"
+            else:
+                done_msg = "Breeze TTS 2 已部署完成，本地语音引擎正在加载"
             self._update_job(
                 state="done",
                 phase="done",
@@ -554,6 +594,20 @@ class LocalModelManager:
         self._check_cancel()
         os.replace(part, dest)
         logger.info("Breeze model installed to %s", dest)
+
+    def _install_breeze_f16(self, cid: str, comp_size: int, done_bytes: int, total: int) -> None:
+        dest = self.models_dir / BREEZE_F16_FILE
+        if self._breeze_f16_installed():
+            return
+        part = self.models_dir / f"{BREEZE_F16_FILE}.part"
+        if part.is_file() and part.stat().st_size > comp_size:
+            part.unlink(missing_ok=True)
+        self._download_resumable(cid, self._urls["breeze_model_f16"], part, comp_size, done_bytes, total)
+        self._check_cancel()
+        self._verify(cid, part, done_bytes, total)
+        self._check_cancel()
+        os.replace(part, dest)
+        logger.info("Breeze F16 model installed to %s", dest)
 
     def _install_breeze_runtime(self, cid: str, comp_size: int, done_bytes: int, total: int) -> None:
         if self._breeze_runtime_installed():

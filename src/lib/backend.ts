@@ -171,7 +171,7 @@ export class BackendClient {
     return this.request<LocalModelsStatus>('/api/models/local/status');
   }
 
-  async startLocalModelsDownload(mode: 'all' | 'breeze' | 'sensevoice'): Promise<LocalModelsStatus> {
+  async startLocalModelsDownload(mode: 'all' | 'breeze' | 'sensevoice' | 'breeze_f16'): Promise<LocalModelsStatus> {
     return this.request<LocalModelsStatus>('/api/models/local/download', {
       method: 'POST',
       body: JSON.stringify({ mode }),

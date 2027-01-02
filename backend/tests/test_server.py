@@ -72,6 +72,7 @@ class FakeEngine:
         custom_instruction=None,
         style=None,
         saved_voice_id=None,
+        split_chars=None,
     ):
         self.last_synth = {
             "text": text,
@@ -81,6 +82,7 @@ class FakeEngine:
             "custom_instruction": custom_instruction,
             "style": style,
             "saved_voice_id": saved_voice_id,
+            "split_chars": split_chars,
         }
         return make_wav(0.2, 24000)
 
@@ -94,6 +96,7 @@ class FakeEngine:
         cancel_event=None,
         style=None,
         saved_voice_id=None,
+        split_chars=None,
     ):
         self.last_synth = {
             "text": text,
@@ -103,6 +106,7 @@ class FakeEngine:
             "custom_instruction": custom_instruction,
             "style": style,
             "saved_voice_id": saved_voice_id,
+            "split_chars": split_chars,
         }
         for seq, _chunk in enumerate(self.prepare_chunks(text)):
             if cancel_event is not None and cancel_event.is_set():

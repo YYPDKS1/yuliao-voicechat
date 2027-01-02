@@ -29,6 +29,8 @@ COMPUTER_FINAL = "已经帮你打开计算器，并输入了测试文字。电�
 
 MULTI_MOUSE_FINAL = "多鼠标并发完成：主鼠标与 4 个子鼠标已同时移动到目标位置。"
 
+UIA_FINAL = "UIA 结构测试完成：已在测试窗口填写输入框并点击确认。"
+
 SEARCH_REPLY = "宁波今天晴，气温约 12℃到 18℃。"
 SEARCH_QUERY = "宁波今天天气"
 SEARCH_SOURCES = [
@@ -162,6 +164,7 @@ async def chat_completions(request: Request):
         _text_of(m.get("content")) for m in messages if isinstance(m, dict) and m.get("role") == "user"
     )
     multi_mouse_task = "多鼠标并发测试" in all_user_text
+    uia_task = "UIA结构测试" in all_user_text
     memory_extract = "【长期记忆整理】" in system_text or "【长期记忆整理】" in last_user
 
     STATE["requests"].append(
@@ -186,6 +189,7 @@ async def chat_completions(request: Request):
             "memory_extract": memory_extract,
             "system_text": system_text[:6000],
             "last_user": last_user[:200],
+            "all_user_text": all_user_text[:2000],
             "time": time.time(),
         }
     )
@@ -239,7 +243,12 @@ async def chat_completions(request: Request):
     elif search_requested:
         reply = SEARCH_REPLY
     elif computer_mode:
-        reply = MULTI_MOUSE_FINAL if multi_mouse_task else COMPUTER_FINAL
+        if uia_task:
+            reply = UIA_FINAL
+        elif multi_mouse_task:
+            reply = MULTI_MOUSE_FINAL
+        else:
+            reply = COMPUTER_FINAL
     elif "简短" in last_user:
         reply = "好的，这是简短回复。"
     reasoning = "用户正在测试语音链路，我需要给出一个清晰、口语化而且适合朗读的回答。"
@@ -307,7 +316,41 @@ async def chat_completions(request: Request):
             async for item in finish_stream():
                 yield item
 
-        if computer_mode and multi_mouse_task:
+        if computer_mode and uia_task:
+            if has_tools and tool_count == 0:
+                async for item in send_tool_call(
+                    "call_uia_1", "observe", {"window": "VoiceChat UIA Fixture", "max_elements": 40}
+                ):
+                    yield item
+                return
+            if has_tools and tool_count == 1:
+                tree = ""
+                for m in messages:
+                    if isinstance(m, dict) and m.get("role") == "tool":
+                        try:
+                            payload = json.loads(m.get("content") or "{}")
+                        except Exception:
+                            continue
+                        if isinstance(payload, dict) and payload.get("tree"):
+                            tree = payload["tree"]
+                refs = {}
+                for line in tree.splitlines():
+                    parts = line.split('"')
+                    if len(parts) >= 3 and parts[1] in ("InputBox", "ConfirmButton"):
+                        refs[parts[1]] = line.split()[0]
+                if len(refs) == 2:
+                    steps = [
+                        {"action": "type", "ref": refs["InputBox"], "text": "冻结UIA中文测试"},
+                        {"action": "click", "ref": refs["ConfirmButton"]},
+                    ]
+                else:
+                    # Surface the raw tree in the error path if the frozen backend failed to observe.
+                    steps = [{"action": "type", "ref": "missing", "text": "冻结UIA中文测试"}]
+                async for item in send_tool_call("call_uia_2", "computer_batch", {"steps": steps}):
+                    yield item
+                return
+            # tool_count >= 2, or force_final without tools: deliver the summary.
+        elif computer_mode and multi_mouse_task:
             if has_tools and tool_count == 0:
                 actions = [
                     {"mouse": "sub-1", "action": "move", "x": 220, "y": 260, "duration_ms": 900},

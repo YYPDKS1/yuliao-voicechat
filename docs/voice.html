@@ -1,16 +1,16 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN" class="no-js" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>声音 — 语聊 VoiceChat</title>
-  <meta name="description" content="语聊 VoiceChat 的声音能力：沉浸式语音通话、12 种预设音色、7 种声音风格、本地参考音频克隆，以及 Breeze TTS 2、Windows 系统语音与 API 语音三种引擎。">
+  <meta name="description" content="语聊 VoiceChat 的声音能力：沉浸式语音通话、12 种预设音色、7 种声音风格、本地参考音频克隆，F16 参考级音质与 80–600 字可调朗读长度，以及 Breeze TTS 2、Windows 系统语音与 API 语音三种引擎。">
   <meta name="theme-color" content="#ffffff">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:site_name" content="语聊 VoiceChat">
   <meta property="og:title" content="声音 — 语聊 VoiceChat">
-  <meta property="og:description" content="像打电话一样自然。12 种音色、7 种风格、参考音频克隆，三种语音引擎按设备选择。">
+  <meta property="og:description" content="像打电话一样自然。F16 参考级音质、可调朗读长度、12 种音色、7 种风格、参考音频克隆与三种语音引擎。">
   <meta property="og:url" content="https://yypdks1.github.io/yuliao-voicechat/voice.html">
   <meta property="og:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/call-speaking.png">
   <link rel="canonical" href="https://yypdks1.github.io/yuliao-voicechat/voice.html">
@@ -70,7 +70,7 @@
         <a href="changelog.html">更新日志 <span>07</span></a>
       </nav>
       <div class="mobile-menu-foot">
-        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.8.0 <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.9.0 <span class="arr" aria-hidden="true">→</span></a>
         <a class="btn btn-ghost btn-block" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
       </div>
     </div>
@@ -82,12 +82,13 @@
         <div class="page-hero-copy" data-stagger>
           <p class="kicker reveal"><span>02</span> 声音</p>
           <h1 class="reveal">把声音，<br><span class="grad-text">留在本机。</span></h1>
-          <p class="lead reveal">从全屏沉浸式通话，到 12 种音色与 7 种风格；从上传一段参考音频克隆声音，到 Windows 系统语音与 API 语音——三种引擎按设备和场景自由选择。</p>
+          <p class="lead reveal">从全屏沉浸式通话，到 12 种音色与 7 种风格；从 Q8_0 到 F16 参考级音质、80–600 字可调朗读长度，再到上传一段参考音频克隆声音、Windows 系统语音与 API 语音——三种引擎按设备和场景自由选择。</p>
           <div class="jump-links reveal">
             <a href="#call">沉浸式通话</a>
             <a href="#voices">12 种音色</a>
             <a href="#clone">参考音频克隆</a>
             <a href="#engines">三种引擎</a>
+            <a href="#quality">F16 与朗读长度</a>
           </div>
           <div class="hero-actions reveal">
             <a class="btn btn-primary" href="download.html">下载体验 <span class="arr" aria-hidden="true">→</span></a>
@@ -198,15 +199,15 @@
         <header class="section-head reveal">
           <p class="kicker"><span>2.6.0</span> 三种引擎</p>
           <h2>按设备与场景，<br>选一种声音引擎。</h2>
-          <p class="section-lede">不强迫每台电脑加载 3.4 GB 模型。高配机器用 Breeze TTS 2 获得本地高质音色；轻薄本可以用 Windows 系统语音秒开；也可以把语音合成与识别交给任意 OpenAI 兼容 API。</p>
+          <p class="section-lede">不强迫每台电脑加载同样重的模型。高配机器用 Breeze TTS 2 获得本地高质音色，并可升级 F16 参考级；轻薄本可以用 Windows 系统语音秒开；也可以把语音合成与识别交给任意 OpenAI 兼容 API。</p>
         </header>
 
         <div class="engine-grid" data-stagger>
           <article class="engine-card reveal">
             <span class="e-num">01</span>
             <h3>Breeze TTS 2 · 本地高质</h3>
-            <p>本地 3B 双语语音模型，Vulkan 推理；12 种音色、7 种风格与参考音频克隆都基于它。断网可用，语音数据不出本机。</p>
-            <span class="e-tag">本地 · 完整版内置</span>
+            <p>本地 3B 双语语音模型，Vulkan 推理；默认 Q8_0，可选 F16 参考级。12 种音色、7 种风格与参考音频克隆都基于它，断网可用。</p>
+            <span class="e-tag">本地 · 完整版内置 Q8_0</span>
           </article>
           <article class="engine-card reveal">
             <span class="e-num">02</span>
@@ -226,9 +227,10 @@
           <div class="split-copy reveal">
             <p class="kicker"><span>Lite</span> 轻量版</p>
             <h2>不内置模型，<br>也能随时补齐。</h2>
-            <p class="lead">轻量版安装包只有 137 MB，首次启动可用 Windows 系统语音或 API 语音；需要离线音质时，在「设置 → 语音 → 本地语音模型」一键下载 Breeze TTS 2 与 SenseVoice，支持断点续传、SHA-256 校验与热加载。</p>
+            <p class="lead">轻量版安装包只有 138 MB，首次启动可用 Windows 系统语音或 API 语音；需要离线音质时，在「设置 → 语音 → 本地模型」一键下载 Q8_0 与 SenseVoice，支持断点续传、SHA-256 校验与热加载；之后还可按需升级 F16 参考级。</p>
             <ul class="checks checks--compact">
-              <li>Breeze TTS 2 权重、Vulkan 运行时、SenseVoice 可分别或一键部署</li>
+              <li>Breeze TTS 2 Q8_0、Vulkan 运行时、SenseVoice 可分别或一键部署</li>
+              <li>F16 参考级为可选升级（约 5.85 GB），需先安装标准版 Breeze</li>
               <li>部署完成后自动切换回本地引擎，无需重启应用</li>
               <li>模型默认保存到 <code>%LOCALAPPDATA%\VoiceChat\models</code>，可用 <code>VOICECHAT_LOCAL_MODELS_DIR</code> 改位置</li>
               <li>切换到系统语音或 API 语音时，会释放 Breeze 进程占用的内存与显存</li>
@@ -251,13 +253,37 @@
       </div>
     </section>
 
+    <section class="section" id="quality">
+      <div class="container split split--flip">
+        <div class="split-copy reveal">
+          <p class="kicker"><span>2.9.0</span> 音质与朗读长度</p>
+          <h2>更细腻的音质，<br>和刚好的节奏。</h2>
+          <p class="lead">Breeze TTS 2 新增 F16 参考级权重的可选下载，同时开放「单次朗读长度」——从 80 到 600 字，决定每次送入 Breeze 的文本分段：短一点首字更快，长一点语气、停顿与对话感更连贯。</p>
+          <ul class="checks">
+            <li>Q8_0 标准版（3.57 GB，默认）与 F16 参考级（6.28 GB，不做量化，下载约 5.85 GB）可选</li>
+            <li>F16 支持断点续传与 SHA-256 校验，完成后自动热切换到 F16，可随时切回 Q8_0</li>
+            <li>8GB 显卡自动省显存：显存 ≤ 10 GB 时文本编码器放 CPU，实测 RTX 2070 SUPER 8GB 约 6.1 GB 可运行；12GB 以上全速加载</li>
+            <li>单次朗读长度 80–600 字，默认 300；预设 120 字秒回 / 300 字均衡 / 450 字自然 / 600 字连贯</li>
+            <li>保存后对下一次朗读立即生效，无需重启；仅影响本地 Breeze，不影响系统语音或 API TTS</li>
+          </ul>
+          <p class="fineprint">F16 需先安装 Breeze TTS 2 标准版：完整版已内置 Q8_0，轻量版需先在应用内下载标准版。也可用环境变量 <code>VOICECHAT_BREEZE_TE_CPU=1/0</code> 强制开关省显存模式。</p>
+        </div>
+        <div class="split-visual reveal">
+          <figure class="shot">
+            <img data-camera src="assets/screenshots/f16-quality-settings.png" width="1180" height="820" alt="语音设置：单次朗读长度 80–600 字、Q8_0 标准版与 F16 参考级模型档位。" loading="lazy" decoding="async">
+            <figcaption>设置 → 语音：Breeze 模型档位与单次朗读长度</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
     <section class="next-wrap">
       <div class="container">
         <a class="next-link reveal" href="computer.html">
           <div class="next-copy">
             <span class="next-label">下一章 · 03</span>
             <span class="next-title">电脑模式：看见屏幕，也替你动手。</span>
-            <span class="next-sub">13 个电脑工具、40 路多鼠标并发，以及一个持久 PowerShell / CMD 终端。</span>
+            <span class="next-sub">15 个电脑工具、UIA 结构优先观察、40 路多鼠标并发，以及一个持久 PowerShell / CMD 终端。</span>
           </div>
           <span class="next-arrow" aria-hidden="true">→</span>
         </a>
@@ -303,7 +329,7 @@
       </div>
       <div class="footer-bottom">
         <p>© 2026–2027 VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可</p>
-        <p>v2.8.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
+        <p>v2.9.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
       </div>
     </div>
   </footer>

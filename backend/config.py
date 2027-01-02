@@ -22,9 +22,12 @@ from providers import (
     public_providers,
 )
 
-APP_VERSION = "2.8.0"
+APP_VERSION = "2.9.0"
 
 TTS_ENGINES = ("breeze", "system", "api")
+ALLOWED_TTS_MODEL_QUALITIES = ("q8_0", "f16")
+TTS_INPUT_CHARS_MIN = 80
+TTS_INPUT_CHARS_MAX = 600
 STT_ENGINES = ("local", "api")
 TTS_API_FORMATS = ("wav", "mp3")
 SECRET_CONFIG_KEYS = ("api_key", "tts_api_key", "stt_api_key")
@@ -265,6 +268,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "tts_api_model": "tts-1",
     "tts_api_voice": "alloy",
     "tts_api_format": "wav",
+    # Breeze TTS 2 quality controls: single-pass text length (split_chars) and
+    # optional F16 reference-weight upgrade (q8_0 default, f16 on 12GB+ GPUs).
+    "tts_input_chars": 300,
+    "tts_model_quality": "q8_0",
     "stt_engine": "local",
     "stt_api_base_url": "",
     "stt_api_key": "",
@@ -533,6 +540,14 @@ class ConfigStore:
             out[secret] = raw_secret.strip() if isinstance(raw_secret, str) else ""
         tts_engine = cfg.get("tts_engine", out["tts_engine"])
         out["tts_engine"] = tts_engine if tts_engine in TTS_ENGINES else "breeze"
+        quality = cfg.get("tts_model_quality", out["tts_model_quality"])
+        out["tts_model_quality"] = quality if quality in ALLOWED_TTS_MODEL_QUALITIES else "q8_0"
+        try:
+            out["tts_input_chars"] = int(
+                _clamp(float(cfg.get("tts_input_chars", out["tts_input_chars"])), float(TTS_INPUT_CHARS_MIN), float(TTS_INPUT_CHARS_MAX))
+            )
+        except (TypeError, ValueError):
+            pass
         stt_engine = cfg.get("stt_engine", out["stt_engine"])
         out["stt_engine"] = stt_engine if stt_engine in STT_ENGINES else "local"
         for key in ("tts_system_voice", "tts_api_base_url", "tts_api_model", "tts_api_voice", "stt_api_base_url", "stt_api_model"):
@@ -669,6 +684,16 @@ class ConfigStore:
             if patch["tts_engine"] not in TTS_ENGINES:
                 raise ConfigError("语音合成引擎只支持 breeze、system 或 api")
             clean["tts_engine"] = patch["tts_engine"]
+        if "tts_model_quality" in patch:
+            if patch["tts_model_quality"] not in ALLOWED_TTS_MODEL_QUALITIES:
+                raise ConfigError("Breeze 模型档位只支持 q8_0 或 f16")
+            clean["tts_model_quality"] = patch["tts_model_quality"]
+        if "tts_input_chars" in patch:
+            try:
+                chars = int(round(float(patch["tts_input_chars"])))
+            except (TypeError, ValueError) as exc:
+                raise ConfigError("单次朗读长度必须是数字") from exc
+            clean["tts_input_chars"] = int(_clamp(float(chars), float(TTS_INPUT_CHARS_MIN), float(TTS_INPUT_CHARS_MAX)))
         if "stt_engine" in patch:
             if patch["stt_engine"] not in STT_ENGINES:
                 raise ConfigError("语音识别引擎只支持 local 或 api")

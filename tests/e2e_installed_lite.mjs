@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const installedExe = process.env.VOICECHAT_INSTALLED_EXE || path.join(root, 'build', 'installed-2.8.0-lite', 'VoiceChat.exe');
+const installedExe = process.env.VOICECHAT_INSTALLED_EXE || path.join(root, 'build', 'installed-2.9.0-lite', 'VoiceChat.exe');
 const shotDir = path.join(root, 'screenshots');
 fs.mkdirSync(shotDir, { recursive: true });
 

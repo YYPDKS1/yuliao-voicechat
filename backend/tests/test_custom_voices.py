@@ -136,7 +136,7 @@ def test_custom_voice_api_lifecycle(tmp_path: Path):
     headers = {"x-app-token": "secret"}
 
     cfg0 = client.get("/api/config", headers=headers).json()
-    assert cfg0["version"] == "2.8.0"
+    assert cfg0["version"] == "2.9.0"
     assert cfg0["custom_voices"] == []
     assert client.get("/api/voices/custom", headers=headers).json()["voices"] == []
 

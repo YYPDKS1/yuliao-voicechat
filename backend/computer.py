@@ -405,6 +405,8 @@ class WindowsComputer:
         self._mouse_listener: Callable[[dict[str, Any]], None] | None = None
         self._last_mouse_emit = 0.0
         self._cancel_event = threading.Event()
+        self._uia_engine: Any = None
+        self._uia_lock = threading.Lock()
         self._mouse_channels: dict[str, MouseChannel] = {
             MAIN_MOUSE_ID: MouseChannel(
                 id=MAIN_MOUSE_ID,
@@ -432,6 +434,60 @@ class WindowsComputer:
         if not monitors:
             return False, "未检测到可用的显示器。"
         return True, ""
+
+    # ---------------------------------------------------------------- structure-first observation (UIA)
+    def _get_uia_engine(self) -> Any:
+        if not IS_WINDOWS:
+            return None
+        if self._uia_engine is not None:
+            return self._uia_engine
+        with self._uia_lock:
+            if self._uia_engine is None:
+                try:
+                    from uia import UIAEngine  # local module, optional dependency
+                    self._uia_engine = UIAEngine()
+                except Exception:
+                    self._uia_engine = False
+            return self._uia_engine or None
+
+    def observe(self, window: Any = None, query: Any = None, max_elements: Any = 60) -> dict[str, Any]:
+        """Return a compact UI Automation tree with snapshot-scoped element refs."""
+        if not IS_WINDOWS:
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        engine = self._get_uia_engine()
+        if engine is None:
+            return {"ok": False, "error": "界面结构观察暂不可用，请直接使用截图与坐标操作。"}
+        try:
+            frame = dict(self._last_frame or self._frame_for_primary())
+        except Exception:
+            frame = None
+        try:
+            return engine.observe(
+                window=str(window).strip() if isinstance(window, str) and window.strip() else None,
+                query=str(query).strip() if isinstance(query, str) and query.strip() else None,
+                max_elements=max_elements,
+                frame=frame,
+            )
+        except Exception as exc:
+            return {"ok": False, "error": f"界面结构观察失败：{exc}"}
+
+    def _ensure_target_foreground(self, hwnd: Any) -> None:
+        """Bring the target window forward before coordinate fallback clicks."""
+        if not IS_WINDOWS:
+            return
+        try:
+            target = int(hwnd or 0)
+            if not target:
+                return
+            fg = int(user32.GetForegroundWindow() or 0)
+            if fg == target:
+                return
+            root = int(user32.GetAncestor(fg, 2) or 0) if fg else 0  # GA_ROOT
+            if root == target:
+                return
+            self._focus_hwnd(target)
+        except Exception:
+            pass
 
     # ---------------------------------------------------------------- monitors
     def _monitors(self) -> list[dict[str, Any]]:
@@ -1027,7 +1083,15 @@ class WindowsComputer:
             main.updated_at = time.time()
         return px, py
 
-    def mouse_click(self, x: Any, y: Any, button: str = "left", clicks: Any = 1, mouse: Any = None) -> dict[str, Any]:
+    def mouse_click(
+        self,
+        x: Any = None,
+        y: Any = None,
+        button: str = "left",
+        clicks: Any = 1,
+        mouse: Any = None,
+        ref: Any = None,
+    ) -> dict[str, Any]:
         if not self._mouse_os_available():
             return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
         button = str(button or "left").lower()
@@ -1035,11 +1099,71 @@ class WindowsComputer:
         if not flags:
             return {"ok": False, "error": "button 只能是 left、right 或 middle。"}
         count = int(_clamp(_as_int(clicks, 1), 1, 3))
+        if ref is not None and str(ref).strip():
+            return self._click_ref(ref, button, count, mouse)
+        if x is None or y is None:
+            return {"ok": False, "error": "需要提供 x、y 坐标，或元素引用 ref（来自 observe 观察结果）。"}
         try:
             channel, _ = self._ensure_channel(mouse)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         return self._click_channel(channel, x, y, button, count, flags)
+
+    def _click_ref(self, ref: Any, button: str = "left", count: int = 1, mouse: Any = None) -> dict[str, Any]:
+        try:
+            channel, _ = self._ensure_channel(mouse)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        engine = self._get_uia_engine()
+        if engine is None:
+            return {"ok": False, "error": "界面结构观察暂不可用，请重新截图后用坐标点击。"}
+        use_semantic = channel.id == MAIN_MOUSE_ID
+        try:
+            sem = engine.click_ref(ref, button=button, clicks=count, semantic=use_semantic)
+        except Exception as exc:
+            return {"ok": False, "error": f"元素点击失败：{exc}"}
+        info = sem.get("element") or {}
+        if sem.get("ok"):
+            with self._mouse_lock:
+                if info.get("on_screen", True):
+                    channel.x = float(info.get("x", channel.x))
+                    channel.y = float(info.get("y", channel.y))
+                channel.last_action = "点击"
+                channel.updated_at = time.time()
+            self._emit_mouse_state(force=True)
+            name = info.get("name") or "元素"
+            role = info.get("role") or "元素"
+            return {
+                "ok": True,
+                "summary": f'{role}「{name}」',
+                "message": sem.get("message") or f"已点击 {info.get('ref')}「{name}」。",
+                "ref": info.get("ref") or ref,
+                "element": info,
+                "method": sem.get("method") or "invoke",
+                "mouse": channel.id,
+            }
+        if sem.get("code") == "STALE_REF":
+            return sem
+        if not sem.get("fallback"):
+            return sem
+        if not info.get("on_screen"):
+            return {
+                "ok": False,
+                "code": "ELEMENT_OFFSCREEN",
+                "error": f'元素「{info.get("name")}」当前不在可见屏幕范围内，请先滚动或重新观察界面。',
+            }
+        if channel.id == MAIN_MOUSE_ID:
+            self._ensure_target_foreground(info.get("window_hwnd"))
+        res = self._click_channel(channel, info.get("x"), info.get("y"), button, count, self._mouse_flags(button))
+        if res.get("ok"):
+            name = info.get("name") or "元素"
+            role = info.get("role") or "元素"
+            res["summary"] = f'{role}「{name}」'
+            res["message"] = f'已点击元素 {info.get("ref") or ref} {role}「{name}」中心 ({info.get("x")},{info.get("y")})。'
+            res["ref"] = info.get("ref") or ref
+            res["element"] = info
+            res["method"] = "mouse"
+        return res
 
     def mouse_drag(
         self,
@@ -1396,7 +1520,66 @@ class WindowsComputer:
             flags |= KEYEVENTF_EXTENDEDKEY
         user32.keybd_event(int(vk), scan, flags, 0)
 
-    def type_text(self, text: Any) -> dict[str, Any]:
+    def _type_text_ref(self, text: Any, ref: Any) -> dict[str, Any]:
+        if not isinstance(text, str):
+            return {"ok": False, "error": "text 必须是字符串。"}
+        if len(text) > 4000:
+            return {"ok": False, "error": "单次输入文本过长（最多 4000 字），请分段输入。"}
+        if not text:
+            return {"ok": True, "summary": "输入文字", "message": "没有需要输入的文本。"}
+        engine = self._get_uia_engine()
+        if engine is None:
+            return {"ok": False, "error": "界面结构观察暂不可用，请先点击输入框后用 type_text 输入。"}
+        try:
+            sem = engine.set_value_ref(ref, text)
+        except Exception as exc:
+            return {"ok": False, "error": f"元素输入失败：{exc}"}
+        info = sem.get("element") or {}
+        preview = text.replace("\n", " ").strip()
+        if len(preview) > 36:
+            preview = preview[:36] + "…"
+        if sem.get("ok"):
+            name = info.get("name") or "输入框"
+            return {
+                "ok": True,
+                "summary": f'填写「{name}」',
+                "message": f'已在输入框 {info.get("ref") or ref}「{name}」填入文字“{preview}”（已直接替换原有内容，{len(text)} 个字符）。',
+                "ref": info.get("ref") or ref,
+                "element": info,
+                "method": "value",
+            }
+        if sem.get("code") == "STALE_REF":
+            return sem
+        if not sem.get("fallback"):
+            return sem
+        if not info.get("on_screen"):
+            return {
+                "ok": False,
+                "code": "ELEMENT_OFFSCREEN",
+                "error": f'元素「{info.get("name")}」当前不在可见屏幕范围内，请先滚动或重新观察界面。',
+            }
+        name = info.get("name") or "输入框"
+        if not self._mouse_os_available():
+            return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
+        self._ensure_target_foreground(info.get("window_hwnd"))
+        clicked = self.mouse_click(info.get("x"), info.get("y"))
+        if not clicked.get("ok"):
+            return clicked
+        time.sleep(0.04)
+        if sem.get("had_value"):
+            self.press_key("ctrl+a")
+        typed = self.type_text(text)
+        if typed.get("ok"):
+            typed["summary"] = f'填写「{name}」'
+            typed["message"] = f'已点击输入框 {info.get("ref") or ref}「{name}」并输入文字“{preview}”（{len(text)} 个字符）。'
+            typed["ref"] = info.get("ref") or ref
+            typed["element"] = info
+            typed["method"] = "keyboard"
+        return typed
+
+    def type_text(self, text: Any, ref: Any = None) -> dict[str, Any]:
+        if ref is not None and str(ref).strip():
+            return self._type_text_ref(text, ref)
         if not IS_WINDOWS:
             return {"ok": False, "error": "电脑模式目前仅支持 Windows 系统。"}
         if not isinstance(text, str):
@@ -1821,6 +2004,12 @@ class WindowsComputer:
         try:
             if name == "screenshot":
                 return self.screenshot(display=args.get("display", 1))
+            if name == "observe":
+                return self.observe(
+                    window=args.get("window"),
+                    query=args.get("query"),
+                    max_elements=args.get("max_elements", 60),
+                )
             if name == "mouse_click":
                 return self.mouse_click(
                     args.get("x"),
@@ -1828,6 +2017,7 @@ class WindowsComputer:
                     args.get("button", "left"),
                     args.get("clicks", 1),
                     mouse=args.get("mouse"),
+                    ref=args.get("ref"),
                 )
             if name == "mouse_drag":
                 return self.mouse_drag(
@@ -1862,7 +2052,7 @@ class WindowsComputer:
                     return self.reset_mouse_channels(clear_subs=True)
                 return {"ok": False, "error": "mouse_channels 的 action 只能是 list、configure 或 reset。"}
             if name == "type_text":
-                return self.type_text(args.get("text", ""))
+                return self.type_text(args.get("text", ""), ref=args.get("ref"))
             if name == "press_key":
                 return self.press_key(args.get("key", ""), args.get("times", 1))
             if name == "list_windows":
@@ -1885,12 +2075,96 @@ def _num(desc: str) -> dict[str, Any]:
     return {"type": "integer", "description": desc}
 
 
+MAX_BATCH_STEPS = 12
+
+
+def expand_batch_steps(steps: Any) -> tuple[list[tuple[str, dict[str, Any]]] | None, str]:
+    """Translate compact computer_batch steps into (tool_name, args) calls."""
+    if not isinstance(steps, list) or not steps:
+        return None, "steps 必须是非空数组，例如 [{\"action\":\"click\",\"ref\":\"e3\"},{\"action\":\"type\",\"text\":\"你好\"}]。"
+    if len(steps) > MAX_BATCH_STEPS:
+        return None, f"computer_batch 单次最多 {MAX_BATCH_STEPS} 步，请拆成多次或减少步骤。"
+    out: list[tuple[str, dict[str, Any]]] = []
+    aliases = {
+        "click": "mouse_click",
+        "mouse_click": "mouse_click",
+        "type": "type_text",
+        "type_text": "type_text",
+        "key": "press_key",
+        "press_key": "press_key",
+        "press": "press_key",
+        "scroll": "mouse_scroll",
+        "mouse_scroll": "mouse_scroll",
+        "drag": "mouse_drag",
+        "mouse_drag": "mouse_drag",
+        "wait": "wait",
+        "sleep": "wait",
+        "launch": "launch_app",
+        "launch_app": "launch_app",
+        "focus": "focus_window",
+        "focus_window": "focus_window",
+    }
+    for idx, item in enumerate(steps, start=1):
+        if not isinstance(item, dict):
+            return None, f"computer_batch 第 {idx} 步必须是对象。"
+        raw_action = str(item.get("action") or item.get("tool") or "").strip().lower()
+        tool = aliases.get(raw_action)
+        if not tool:
+            return None, (
+                f"computer_batch 第 {idx} 步的 action「{raw_action}」不支持；"
+                "可选 click、type、key、scroll、drag、wait、launch、focus。"
+            )
+        args: dict[str, Any] = {}
+        if tool == "mouse_click":
+            args = {"button": item.get("button", "left"), "clicks": item.get("clicks", 1)}
+            for key in ("ref", "x", "y", "mouse"):
+                if item.get(key) is not None and item.get(key) != "":
+                    args[key] = item.get(key)
+            if not args.get("ref") and (args.get("x") is None or args.get("y") is None):
+                return None, f"computer_batch 第 {idx} 步 click 需要 ref 或 x/y 坐标。"
+        elif tool == "type_text":
+            args = {"text": item.get("text", "")}
+            if item.get("ref") is not None and str(item.get("ref")).strip():
+                args["ref"] = item.get("ref")
+        elif tool == "press_key":
+            args = {"key": item.get("key", ""), "times": item.get("times", 1)}
+        elif tool == "mouse_scroll":
+            args = {"direction": item.get("direction", "down"), "amount": item.get("amount", 3)}
+            for key in ("x", "y", "mouse"):
+                if item.get(key) is not None:
+                    args[key] = item.get(key)
+        elif tool == "mouse_drag":
+            args = {
+                "from_x": item.get("from_x"),
+                "from_y": item.get("from_y"),
+                "to_x": item.get("to_x"),
+                "to_y": item.get("to_y"),
+                "duration_ms": item.get("duration_ms", 350),
+                "button": item.get("button", "left"),
+            }
+            if item.get("mouse") is not None:
+                args["mouse"] = item.get("mouse")
+            if any(args.get(k) is None for k in ("from_x", "from_y", "to_x", "to_y")):
+                return None, f"computer_batch 第 {idx} 步 drag 需要 from_x/from_y/to_x/to_y。"
+        elif tool == "wait":
+            args = {"seconds": item.get("seconds", 0.5)}
+        elif tool == "launch_app":
+            args = {"name": item.get("name", "")}
+        elif tool == "focus_window":
+            args = {"title": item.get("title", "")}
+        out.append((tool, args))
+    return out, ""
+
+
 COMPUTER_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
             "name": "screenshot",
-            "description": "重新截取某个显示器的当前画面。通常系统会在每步操作后自动提供最新截图，只有需要查看其他显示器时才调用。",
+            "description": (
+                "重新截取某个显示器的实际画面。系统每轮会自动提供结构化界面观察（Windows UI 自动化元素树），"
+                "元素树足够完整时不再附截图以降低延迟；只有需要看真实画面/布局验证、界面结构稀疏或查看其他显示器时才调用。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1902,21 +2176,90 @@ COMPUTER_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "mouse_click",
-            "description": "在最新屏幕截图的 (x, y) 像素位置点击鼠标。坐标以截图画面的左上角为 (0,0)。",
+            "name": "observe",
+            "description": (
+                "用 Windows UI 自动化读取指定或前台窗口的可交互元素树，返回带编号的元素引用（ref，如 e1、e3）。"
+                "系统每轮操作后会自动附带最新观察，通常无需主动调用；需要观察后台窗口、按关键词筛选元素或重新观察时才用。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "x": _num("相对于最新截图左上角的 X 像素坐标"),
-                    "y": _num("相对于最新截图左上角的 Y 像素坐标"),
-                    "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "鼠标按键，默认 left"},
+                    "window": {"type": "string", "description": "可选：窗口标题或进程名关键词；不填则观察当前前台窗口"},
+                    "query": {"type": "string", "description": "可选：只显示名称或类型包含该关键词的元素"},
+                    "max_elements": _num("可选：最多返回多少个元素，10-100，默认 60"),
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "computer_batch",
+            "description": (
+                "把多个确定性的连续操作合并成一次调用（1-12 步），只需一轮模型往返，显著提速。"
+                "每步是对象，action 可选：click（ref 或 x/y）、type（text，可带 ref）、key、scroll、drag、wait、launch、focus。"
+                "例如先点击输入框、再输入文字、再按回车。遇到失败立即停止；执行后系统会自动观察最新界面，请先核对结果再继续。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "maxItems": MAX_BATCH_STEPS,
+                        "description": "按顺序执行的操作列表，例如 [{\"action\":\"click\",\"ref\":\"e3\"},{\"action\":\"type\",\"text\":\"周报\"},{\"action\":\"key\",\"key\":\"enter\"}]",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "action": {
+                                    "type": "string",
+                                    "enum": ["click", "type", "key", "scroll", "drag", "wait", "launch", "focus"],
+                                    "description": "动作类型",
+                                },
+                                "ref": {"type": "string", "description": "元素引用（来自最新界面观察），click/type 可用"},
+                                "x": _num("click 的 X 坐标（截图坐标）；用 ref 时可省略"),
+                                "y": _num("click 的 Y 坐标（截图坐标）；用 ref 时可省略"),
+                                "text": {"type": "string", "description": "type 要输入的文字；带 ref 时会替换该输入框原内容"},
+                                "key": {"type": "string", "description": "key 动作的按键或组合键，如 enter、ctrl+a"},
+                                "times": _num("key 连续次数，默认 1"),
+                                "direction": {"type": "string", "enum": ["up", "down"], "description": "scroll 方向"},
+                                "amount": _num("scroll 格数"),
+                                "from_x": _num("drag 起点 X"), "from_y": _num("drag 起点 Y"),
+                                "to_x": _num("drag 终点 X"), "to_y": _num("drag 终点 Y"),
+                                "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "click/drag 按键，默认 left"},
+                                "clicks": _num("click 次数，默认 1"),
+                                "seconds": {"type": "number", "description": "wait 秒数，0.2-5"},
+                                "name": {"type": "string", "description": "launch 的应用名/路径/网址"},
+                                "title": {"type": "string", "description": "focus 的窗口标题关键词"},
+                            },
+                            "required": ["action"],
+                        },
+                    },
+                },
+                "required": ["steps"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mouse_click",
+            "description": (
+                "点击界面元素。优先用元素引用 ref（来自最新界面观察，如 e3），后端会优先调用系统的语义动作（Invoke/Select），"
+                "失败时自动回退到点击元素中心；也可以用最新屏幕截图的 (x, y) 像素坐标。坐标以截图画面的左上角为 (0,0)。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ref": {"type": "string", "description": "元素引用（如 e3），与 x/y 二选一；推荐优先使用"},
+                    "x": _num("相对于最新截图左上角的 X 像素坐标；提供 ref 时可省略"),
+                    "y": _num("相对于最新截图左上角的 Y 像素坐标；提供 ref 时可省略"),
+                    "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "鼠标按键，默认 left；语义点击仅用于左键单击，右键/双击/中键会回退为鼠标操作"},
                     "clicks": _num("点击次数：1 单击、2 双击、3 三击，默认 1"),
                     "mouse": {
                         "type": "string",
                         "description": "可选鼠标通道：main（主鼠标，默认）或 sub-1 到 sub-39（子鼠标）。多路同时操作优先用 multi_mouse。",
                     },
                 },
-                "required": ["x", "y"],
             },
         },
     },
@@ -2031,11 +2374,15 @@ COMPUTER_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "type_text",
-            "description": "在当前焦点位置输入文字（支持中文、英文、数字、符号和换行），会直接输入到当前光标所在处。",
+            "description": (
+                "输入文字（支持中文、英文、数字、符号和换行）。优先传入界面观察得到的输入框 ref：后端会直接用 UI 自动化的值写入接口"
+                "替换该输入框内容，速度最快；不支持时会自动回退为点击输入框后用键盘输入。不传 ref 时输入到当前焦点光标处。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "text": {"type": "string", "description": "要输入的文字，最多 4000 字；换行请用 \\n"},
+                    "ref": {"type": "string", "description": "可选：输入框元素引用（如 e5）。填入时会替换该输入框原有内容；追加文字请先用 mouse_click(ref) 聚焦再调用不带 ref 的 type_text"},
                 },
                 "required": ["text"],
             },
@@ -2116,7 +2463,7 @@ COMPUTER_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "wait",
-            "description": "等待一段时间让界面完成加载、动画或跳转，然后系统会自动返回最新截图。",
+            "description": "等待一段时间让界面完成加载、动画或跳转，然后系统会自动返回最新界面观察。仅在确需等待异步加载时使用，普通操作后的界面稳定由系统自动处理。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2129,22 +2476,27 @@ COMPUTER_TOOLS: list[dict[str, Any]] = [
 
 COMPUTER_USE_ADDENDUM = (
     "你当前处于「电脑模式」：用户已授权你查看其电脑屏幕，并通过工具操作鼠标、键盘和窗口来完成任务。\n"
-    "工作规范：\n"
-    "1. 每一步都先观察最新屏幕截图再行动，每轮只调用一个操作工具，并在操作后根据新截图确认结果；不要凭猜测点击。\n"
-    "2. 鼠标坐标一律是最新截图图片的像素坐标（左上角为 0,0），界面元素请点击其中心位置。\n"
-    "3. 优先使用可靠快捷方式（如启动应用、快捷键、地址栏、搜索框），减少逐像素点击；如果某个操作没有生效，先重新截图分析原因，不要重复同样的失败操作超过两次。\n"
-    "4. 简短说明你正在做什么；任务完成后用简洁自然的中文总结已经完成的操作和看到的结果，不要输出内部 JSON、工具名或坐标细节。\n"
-    "5. 安全边界：删除文件、覆盖文件、关闭有未保存内容的窗口、发送消息或邮件、付款下单、修改账号密码或系统设置等不可逆/影响他人的操作，必须先向用户说明并等待用户明确确认，不要擅自执行；绝不输入密码、验证码、银行卡等敏感信息。如果无法安全完成，直接说明原因。\n"
-    "6. 每轮只做一件明确的小步骤；用户在等待时可以随时中断你。\n"
-    "7. 多鼠标并发：系统最多支持 40 路鼠标——1 个主鼠标（mouse=\"main\"）和最多 39 个子鼠标（mouse=\"sub-1\"…\"sub-39\"）。"
+    "观察与速度原则（结构优先）：\n"
+    "1. 每轮系统会自动提供「界面元素观察」：Windows UI 自动化识别的窗口与可交互元素，每个元素带本次快照的引用（ref，如 e3）。"
+    "元素树完整时系统不再附截图以节省时间和视觉 token；元素树稀疏时会同时附最新截图。\n"
+    "2. 优先使用元素引用：mouse_click(ref=\"e3\") 点击按钮/菜单/标签页，type_text(ref=\"e5\", text=\"…\") 直接填写输入框（会替换原内容）。"
+    "引用只在当前这次观察内有效，界面变化后系统会自动重新观察并给出新引用；不要使用上一轮已过期的引用。\n"
+    "3. 需要看真实画面/布局时调用 screenshot；坐标点击时 (x,y) 仍是最新截图的像素坐标（左上角 0,0，元素树中的 @(x,y) 也使用同一截图坐标，可直接用于坐标点击）。\n"
+    "4. 确定性的连续操作请用 computer_batch 一次提交（例如 click(ref)→type(text)→key(enter)，或 ctrl+a→type），只需一轮模型往返；"
+    "每轮操作后先核对系统自动返回的新观察，确认生效再继续，不要盲目重复失败操作超过两次。若 computer_batch 失败会立即停止并告知第几步失败。\n"
+    "5. 优先使用可靠快捷方式（启动应用、快捷键、地址栏、搜索框、元素引用、语义操作），减少逐像素点击；系统已自动处理操作后的界面稳定等待，只有确实需要等待异步加载时才调用 wait。\n"
+    "6. 简短说明你正在做什么；任务完成后用简洁自然的中文总结已经完成的操作和看到的结果，不要输出内部 JSON、工具名或坐标细节。\n"
+    "7. 安全边界：删除文件、覆盖文件、关闭有未保存内容的窗口、发送消息或邮件、付款下单、修改账号密码或系统设置等不可逆/影响他人的操作，必须先向用户说明并等待用户明确确认，不要擅自执行；绝不输入密码、验证码、银行卡等敏感信息。如果无法安全完成，直接说明原因。\n"
+    "8. 用户在等待时可以随时中断你；每一轮都推进明确的小目标，能合并的连续步骤尽量合并，能一次确认的不要拆成多轮。\n"
+    "9. 多鼠标并发：系统最多支持 40 路鼠标——1 个主鼠标（mouse=\"main\"）和最多 39 个子鼠标（mouse=\"sub-1\"…\"sub-39\"）。"
     "需要同时在多个区域操作时，优先调用 multi_mouse 一次并发执行多路动作（每路一个动作、同一通道每批不能重复）；"
     "普通单步操作继续用 mouse_click / mouse_drag / mouse_scroll，并可传 mouse 指定子鼠标。"
     "子鼠标会作为独立虚拟指针同时显示在屏幕浮层上；Windows 只有一个系统光标，所以底层点击、拖动、滚动输入会自动串行执行并在子鼠标操作后恢复主鼠标位置。"
     "需要预先启用多路通道或查看坐标时可用 mouse_channels（configure 的 sub_count 取 0-39）。\n"
-    "8. 内置终端：你有一个属于语聊 App 的持久终端，用 terminal_run 执行命令（默认 PowerShell；用户也可能切换为 CMD）。"
+    "10. 内置终端：你有一个属于语聊 App 的持久终端，用 terminal_run 执行命令（默认 PowerShell；用户也可能切换为 CMD）。"
     "适合查看/整理文件、运行命令行程序、批量处理等不需要图形界面的步骤，比逐个点击更可靠；cd 和环境变量会在多次调用间保留。"
     "不要在 terminal_run 里执行需要人工输入、会长期阻塞或弹出独立窗口不返回的程序；复杂任务可先执行一条命令确认结果再继续。"
-    "删除、覆盖、修改系统设置等不可逆操作同样必须先获得用户确认。"
+    "删除、覆盖、修改系统设置等不可逆操作同样必须先获得用户确认。\n"
 )
 
 
@@ -2170,7 +2522,7 @@ def format_result_for_model(result: dict[str, Any]) -> str:
     """Compact JSON/text fed back to the model as the tool message."""
     if not result.get("ok"):
         payload: dict[str, Any] = {"ok": False, "error": result.get("error") or "操作失败"}
-        for key in ("results", "output", "exit_code", "cwd", "shell", "status", "truncated", "message"):
+        for key in ("code", "results", "output", "exit_code", "cwd", "shell", "status", "truncated", "message"):
             if result.get(key) is not None and result.get(key) != "":
                 payload[key] = result[key]
         return json.dumps(payload, ensure_ascii=False)
@@ -2195,9 +2547,20 @@ def format_result_for_model(result: dict[str, Any]) -> str:
         "status",
         "terminal_id",
         "truncated",
+        "method",
+        "ref",
+        "element",
+        "snapshot_id",
+        "element_count",
+        "rich",
     ):
         if result.get(key) is not None:
             payload[key] = result[key]
+    if result.get("tree_text"):
+        if result.get("header"):
+            payload["message"] = str(result.get("header"))
+        tree = str(result.get("tree_text"))
+        payload["tree"] = tree[:4000] + ("…" if len(tree) > 4000 else "")
     if "width" in result:
         payload["screen"] = {
             "width": result.get("width"),

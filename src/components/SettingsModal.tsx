@@ -270,6 +270,8 @@ export function SettingsModal(props: SettingsModalProps) {
   const [voiceSpeed, setVoiceSpeed] = useState(config.voice_speed);
   const [voiceInstruction, setVoiceInstruction] = useState(config.voice_instruction || '');
   const [voiceStyle, setVoiceStyle] = useState(config.voice_style || 'natural');
+  const [ttsInputChars, setTtsInputChars] = useState(config.tts_input_chars ?? 300);
+  const [ttsModelQuality, setTtsModelQuality] = useState<'q8_0' | 'f16'>(config.tts_model_quality || 'q8_0');
   const [voiceFilter, setVoiceFilter] = useState<'all' | '女声' | '男声'>('all');
   const [customName, setCustomName] = useState('');
   const [customRefText, setCustomRefText] = useState('');
@@ -469,6 +471,8 @@ export function SettingsModal(props: SettingsModalProps) {
     setVoiceSpeed(config.voice_speed);
     setVoiceInstruction(config.voice_instruction || '');
     setVoiceStyle(config.voice_style || 'natural');
+    setTtsInputChars(config.tts_input_chars ?? 300);
+    setTtsModelQuality(config.tts_model_quality || 'q8_0');
     setVoiceFilter('all');
     setCustomName('');
     setCustomRefText('');
@@ -689,6 +693,8 @@ export function SettingsModal(props: SettingsModalProps) {
       tts_api_model: ttsApiModel.trim(),
       tts_api_voice: ttsApiVoice.trim(),
       tts_api_format: ttsApiFormat,
+      tts_input_chars: Math.round(ttsInputChars),
+      tts_model_quality: ttsModelQuality,
       stt_engine: sttEngine,
       stt_api_base_url: sttApiBaseUrl.trim(),
       stt_api_model: sttApiModel.trim(),
@@ -802,6 +808,8 @@ export function SettingsModal(props: SettingsModalProps) {
         tts_api_model: ttsApiModel.trim(),
         tts_api_voice: ttsApiVoice.trim(),
         tts_api_format: ttsApiFormat,
+        tts_input_chars: Math.round(ttsInputChars),
+        tts_model_quality: ttsModelQuality,
         stt_engine: sttEngine,
         stt_api_base_url: sttApiBaseUrl.trim(),
         stt_api_model: sttApiModel.trim(),
@@ -2475,6 +2483,8 @@ export function SettingsModal(props: SettingsModalProps) {
                     const resp = await refreshConfig();
                     setTtsEngine(resp.config.tts_engine || 'breeze');
                     setSttEngine(resp.config.stt_engine || 'local');
+                    setTtsModelQuality(resp.config.tts_model_quality || 'q8_0');
+                    setTtsInputChars(resp.config.tts_input_chars ?? 300);
                   } catch {
                     // Status polling / health will catch up on the next refresh.
                   }
@@ -3122,6 +3132,102 @@ export function SettingsModal(props: SettingsModalProps) {
                             : ' 留空时使用上方所选预设音色。'
                         }`}
                   </p>
+                </div>
+              </section>
+              <section className="settings-section" data-testid="breeze-quality-section">
+                <div className="section-title-row">
+                  <div className="section-title">模型与朗读长度</div>
+                  <span className="engine-badge">Breeze TTS 2</span>
+                </div>
+                <div className="field">
+                  <div className="field-label-row">
+                    <label htmlFor="set-tts-input-chars">单次朗读长度</label>
+                    <span className="field-value" data-testid="tts-input-chars-value">{ttsInputChars} 字</span>
+                  </div>
+                  <input
+                    id="set-tts-input-chars"
+                    data-testid="tts-input-chars"
+                    type="range"
+                    min={80}
+                    max={600}
+                    step={10}
+                    value={ttsInputChars}
+                    onChange={(e) => setTtsInputChars(Number(e.target.value))}
+                  />
+                  <div className="range-marks">
+                    <span>80 · 首字更快</span>
+                    <span>300 · 均衡</span>
+                    <span>600 · 更连贯</span>
+                  </div>
+                  <div className="speed-presets" aria-label="单次朗读长度预设">
+                    {[
+                      { v: 120, label: '120 字 · 秒回' },
+                      { v: 300, label: '300 字 · 均衡' },
+                      { v: 450, label: '450 字 · 自然' },
+                      { v: 600, label: '600 字 · 连贯' },
+                    ].map((p) => (
+                      <button
+                        key={p.v}
+                        type="button"
+                        className={`speed-chip ${Math.abs(ttsInputChars - p.v) < 10 ? 'active' : ''}`}
+                        data-testid={`tts-input-chars-preset-${p.v}`}
+                        onClick={() => setTtsInputChars(p.v)}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="field-hint">
+                    每次送入 Breeze 的文本越长，语气、停顿和对话感越连贯，但第一段出声会稍慢；越短则首字响应更快。默认 300 字，范围 80–600 字，保存后对下一次朗读立即生效（无需重启）。
+                  </p>
+                </div>
+                <div className="field">
+                  <div className="field-label-row">
+                    <label>Breeze 模型档位</label>
+                    <span className="field-value">{ttsModelQuality === 'f16' ? 'F16 参考级' : 'Q8_0 标准'}</span>
+                  </div>
+                  <div className="quality-choices" role="radiogroup" aria-label="Breeze 模型档位">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={ttsModelQuality === 'q8_0'}
+                      className={`quality-card ${ttsModelQuality === 'q8_0' ? 'active' : ''}`}
+                      data-testid="tts-model-quality-q8"
+                      onClick={() => setTtsModelQuality('q8_0')}
+                    >
+                      <strong>Q8_0 标准版（默认）</strong>
+                      <span>3.57 GB · 约 4 GB 显存 · 官方推荐，速度与音质最均衡，8GB 显卡稳定运行</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={ttsModelQuality === 'f16'}
+                      className={`quality-card ${ttsModelQuality === 'f16' ? 'active' : ''}`}
+                      data-testid="tts-model-quality-f16"
+                      disabled={!localModelsStatus?.f16_model?.installed}
+                      onClick={() => setTtsModelQuality('f16')}
+                    >
+                      <strong>F16 参考级{localModelsStatus?.f16_model?.installed ? '' : '（未下载）'}</strong>
+                      <span>5.85 GB · 约 6–7 GB 显存 · 不做量化，音质最细腻；8GB 显卡自动启用省显存模式，12GB 以上更宽裕</span>
+                    </button>
+                  </div>
+                  {!localModelsStatus?.f16_model?.installed && (
+                    <p className="field-hint">
+                      {localModelsStatus?.installed?.breeze
+                        ? 'F16 模型尚未下载：在上方「本地模型 → F16 参考级音质」点击下载，完成后会自动切换到 F16。'
+                        : 'F16 模型尚未下载：先在上方「本地模型」安装 Breeze TTS 2 标准版，再下载 F16 参考级音质。'}
+                    </p>
+                  )}
+                  {localModelsStatus?.f16_model?.installed && ttsModelQuality === 'f16' && (
+                    <p className="field-hint" data-testid="tts-model-f16-hint">
+                      已选 F16：保存后会自动重启本地语音引擎并加载 F16 权重。8GB 显卡会自动启用省显存模式（文本编码器放 CPU），实测可运行；12GB 以上显卡全速运行更宽裕，如遇异常可切回 Q8_0。
+                    </p>
+                  )}
+                  {localModelsStatus?.f16_model?.installed && ttsModelQuality !== 'f16' && (
+                    <p className="field-hint" data-testid="tts-model-q8-hint">
+                      F16 权重已安装，可随时切换为参考级音质；日常使用 Q8_0 更省显存、加载更快。
+                    </p>
+                  )}
                 </div>
               </section>
                 </>

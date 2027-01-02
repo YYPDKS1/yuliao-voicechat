@@ -125,7 +125,7 @@ def main() -> int:
             return 1
         print("health ready:", json.dumps(health["engine"], ensure_ascii=False))
         print("backend version:", health.get("version"))
-        assert health.get("version") == "2.8.0", health
+        assert health.get("version") == "2.9.0", health
         assert health["engine"].get("tts_mode") == "breeze", health["engine"]
         assert health["engine"].get("asr_mode") == "local", health["engine"]
         r = httpx.get(f"{base}/api/models/local/status", headers=headers, timeout=15)
@@ -590,9 +590,70 @@ def main() -> int:
                 for r in reversed(stats["requests"])
                 if r.get("computer_prompt") and r.get("tool_count") == 0 and "multi_mouse" in (r.get("tool_names") or [])
             )
-            assert len(mm_req.get("tool_names") or []) == 13, mm_req.get("tool_names")
+            assert len(mm_req.get("tool_names") or []) == 15, mm_req.get("tool_names")
             assert "mouse_channels" in mm_req["tool_names"] and "multi_mouse" in mm_req["tool_names"]
             assert "terminal_run" in mm_req["tool_names"]
+            assert "observe" in mm_req["tool_names"] and "computer_batch" in mm_req["tool_names"]
+
+            # Structure-first UIA inside the frozen backend: observe a real WinForms
+            # fixture, receive refs in a text-only tree, then value-write + invoke in one batch.
+            fixture = subprocess.Popen(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-STA",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(ROOT / "build" / "uia_fixture.ps1"),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            try:
+                time.sleep(2.5)
+                ws.send(
+                    json.dumps(
+                        {
+                            "type": "chat",
+                            "request_id": "frozen-uia-1",
+                            "computer_use": True,
+                            "messages": [{"role": "user", "content": "UIA结构测试"}],
+                        }
+                    )
+                )
+                events = []
+                while True:
+                    ev = json.loads(ws.recv(timeout=60))
+                    events.append(ev)
+                    if ev.get("type") in ("chat_done", "chat_error", "chat_cancelled", "error"):
+                        break
+                kinds = [e.get("type") for e in events]
+                done_steps = [e["step"] for e in events if e.get("type") == "computer_step" and e.get("step", {}).get("status") == "done"]
+                print(
+                    "frozen UIA steps:",
+                    [(s["tool"], s["title"]) for s in done_steps],
+                    "final:",
+                    events[-1].get("content"),
+                )
+                assert [s["tool"] for s in done_steps] == ["observe", "computer_batch"], done_steps
+                assert "5 个元素" in done_steps[0]["title"], done_steps[0]
+                assert done_steps[1]["title"] == "批量完成 2 步", done_steps[1]
+                assert events[-1].get("type") == "chat_done" and "UIA 结构测试完成" in events[-1].get("content", ""), events[-1]
+                mock_stats = httpx.get(f"http://127.0.0.1:{MOCK_PORT}/stats", timeout=10).json()
+                uia_req = next(
+                    r
+                    for r in reversed(mock_stats["requests"])
+                    if r.get("stream")
+                    and "UIA结构测试" in (r.get("all_user_text") or "")
+                    and r.get("tool_count") == 0
+                )
+                assert len(uia_req.get("tool_names") or []) == 15, uia_req.get("tool_names")
+                print("frozen UIA structure-first batch OK (observe -> refs -> Value+Invoke in one batch)")
+            finally:
+                if fixture.poll() is None:
+                    fixture.kill()
 
             # 2.8.0: integrated PowerShell terminal through the frozen backend.
             ws.send(json.dumps({"type": "terminal_exec", "request_id": "frozen-term-1", "command": "echo 冻结终端中文"}))

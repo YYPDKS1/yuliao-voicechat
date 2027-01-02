@@ -4,16 +4,30 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 BACKEND = ROOT / "backend"
+
+# uiautomation ships native UIAutomationClient DLLs under uiautomation/bin and relies on
+# comtypes' generated modules (comtypes.gen.UIAutomationClient) loaded dynamically.
+uia_datas, uia_binaries, uia_hidden = collect_all("uiautomation")
+com_hidden = collect_submodules("comtypes")
 
 hiddenimports = (
     collect_submodules("uvicorn")
     + collect_submodules("websockets")
     + collect_submodules("sherpa_onnx")
+    + uia_hidden
+    + com_hidden
     + [
+        "uiautomation",
+        "comtypes",
+        "comtypes.client",
+        "comtypes.stream",
+        "comtypes.automation",
+        "comtypes.gen",
+        "comtypes.gen.UIAutomationClient",
         "fastapi",
         "starlette",
         "pydantic",
@@ -35,13 +49,13 @@ hiddenimports = (
 )
 
 # Native DLLs used by sherpa-onnx (onnxruntime.dll, sherpa-onnx-c-api.dll, ...).
-binaries = collect_dynamic_libs("sherpa_onnx")
+binaries = collect_dynamic_libs("sherpa_onnx") + uia_binaries
 
 a = Analysis(
     [str(BACKEND / "server.py")],
     pathex=[str(BACKEND)],
     binaries=binaries,
-    datas=[],
+    datas=uia_datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

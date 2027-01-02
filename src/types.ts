@@ -325,6 +325,8 @@ export interface BackendConfig extends AppearanceSettings {
   tts_api_model?: string;
   tts_api_voice?: string;
   tts_api_format?: 'wav' | 'mp3';
+  tts_input_chars?: number;
+  tts_model_quality?: 'q8_0' | 'f16';
   has_tts_api_key?: boolean;
   tts_api_key_hint?: string;
   stt_engine?: 'local' | 'api';
@@ -446,7 +448,7 @@ export interface EngineHealth {
 }
 
 export interface LocalModelComponent {
-  id: 'breeze_model' | 'breeze_runtime' | 'sensevoice';
+  id: 'breeze_model' | 'breeze_runtime' | 'sensevoice' | 'breeze_model_f16';
   label: string;
   size: number;
   installed: boolean;
@@ -454,7 +456,7 @@ export interface LocalModelComponent {
 
 export interface LocalModelJob {
   state: 'running' | 'deploying' | 'done' | 'error' | 'cancelled';
-  mode: 'breeze' | 'all' | 'sensevoice' | string;
+  mode: 'breeze' | 'all' | 'sensevoice' | 'breeze_f16' | string;
   include_asr?: boolean;
   current: string | null;
   current_label: string;
@@ -479,6 +481,7 @@ export interface LocalModelsStatus {
   bundled: boolean;
   installed: { breeze: boolean; asr: boolean; all: boolean };
   components: LocalModelComponent[];
+  f16_model?: LocalModelComponent;
   job: LocalModelJob | null;
   running: boolean;
   paths?: { models_dir: string; breeze_dir: string };
