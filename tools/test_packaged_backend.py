@@ -125,7 +125,7 @@ def main() -> int:
             return 1
         print("health ready:", json.dumps(health["engine"], ensure_ascii=False))
         print("backend version:", health.get("version"))
-        assert health.get("version") == "2.9.0", health
+        assert health.get("version") == "2.10.0", health
         assert health["engine"].get("tts_mode") == "breeze", health["engine"]
         assert health["engine"].get("asr_mode") == "local", health["engine"]
         r = httpx.get(f"{base}/api/models/local/status", headers=headers, timeout=15)

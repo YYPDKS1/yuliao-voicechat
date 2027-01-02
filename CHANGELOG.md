@@ -2,6 +2,13 @@
 
 完整图文版见官网 [更新日志](https://yypdks1.github.io/yuliao-voicechat/changelog.html)。这里是各版本要点，安装包与完整说明见 [Releases](https://github.com/YYPDKS1/yuliao-voicechat/releases)。
 
+## 2.10.0 — 2027.01
+
+- **全双工语音通话**：麦克风管线整场保持热状态，新增 CallVad 持续 VAD：助手思考、朗读、操作电脑以及转写上一句时均可直接开口打断；确认窗口约 100 ms（原 320 ms），自适应底噪阈值（原固定 0.032 RMS），保留 500 ms 预录不吞首字；转写中打断会作废旧识别并继续采集新语音；麦克风断连/挂起/回调停滞自动恢复；界面新增「全双工」徽标与设置说明。
+- **内置终端防卡死**：PowerShell 改用非交互文件命令队列（stdin=NUL，`-NonInteractive`），`Read-Host`、`python input()`、pager 等立即失败/EOF，不再阻塞 shell；输出逐行实时流式显示；超时/重置后旧进程 EOF 不再误杀新命令；修复调用方取消（语音打断/停止 AI）导致终端永久 busy；并发命令立即返回 busy 不排队；`exit` 后自动重启；前端 busy 时轮询后端状态自动自愈。CMD 同步获得超时/取消/竞态修复。
+- 验证：后端 160 项单测、CallVad 8 项单测、Electron 完整 E2E 与冻结后端测试通过。
+- 下载：[v2.10.0](https://github.com/YYPDKS1/yuliao-voicechat/releases/tag/v2.10.0) · 轻量版 138 MB · 完整版 3.41 GiB。
+
 ## 2.9.0 — 2027.01
 
 - **Breeze TTS 2 F16 参考级音质**：新增 `q8_0`（默认 3.57 GB）与 `f16`（6.28 GB，不做量化）两档；F16 可在应用内下载（约 5.85 GB，断点续传 + SHA-256），完成后自动热切换。8GB 显卡检测到显存 ≤ 10 GB 时自动把文本编码器放到 CPU，12GB 以上显卡全速加载。

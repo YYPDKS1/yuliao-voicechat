@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>电脑模式 — 语聊 VoiceChat</title>
-  <meta name="description" content="语聊 VoiceChat 的电脑模式：AI 看见屏幕并替你操作电脑；Windows UIA 结构优先观察、15 个电脑工具、最多 40 路多鼠标并发、透明桌面浮层，以及应用自带的持久 PowerShell / CMD 终端。">
+  <meta name="description" content="语聊 VoiceChat 的电脑模式：AI 看见屏幕并替你操作电脑；Windows UIA 结构优先观察、15 个电脑工具、最多 40 路多鼠标并发、透明桌面浮层，以及实时流式、防卡死的持久 PowerShell / CMD 终端。">
   <meta name="theme-color" content="#ffffff">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:site_name" content="语聊 VoiceChat">
   <meta property="og:title" content="电脑模式 — 语聊 VoiceChat">
-  <meta property="og:description" content="看见屏幕，也替你动手。UIA 结构优先、15 个电脑工具、40 路多鼠标并发与持久终端。">
+  <meta property="og:description" content="看见屏幕，也替你动手。UIA 结构优先、15 个电脑工具、40 路多鼠标并发与防卡死实时终端。">
   <meta property="og:url" content="https://yypdks1.github.io/yuliao-voicechat/computer.html">
   <meta property="og:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/computer-running.png">
   <link rel="canonical" href="https://yypdks1.github.io/yuliao-voicechat/computer.html">
@@ -70,7 +70,7 @@
         <a href="changelog.html">更新日志 <span>07</span></a>
       </nav>
       <div class="mobile-menu-foot">
-        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.9.0 <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.10.0 <span class="arr" aria-hidden="true">→</span></a>
         <a class="btn btn-ghost btn-block" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
       </div>
     </div>
@@ -82,7 +82,7 @@
         <div class="page-hero-copy" data-stagger>
           <p class="kicker reveal"><span>03</span> 电脑模式</p>
           <h1 class="reveal">看见屏幕，<br><span class="grad-text">也替你动手。</span></h1>
-          <p class="lead reveal">开启电脑模式后，语聊会先读当前窗口的 UI 自动化结构，再决定下一步；原生界面只发紧凑文本树，稀疏界面自动回退截图。每步操作后自适应等待并重新观察，直到完成任务并用自然语言总结结果。15 个工具、40 路多鼠标并发，还有内置终端。</p>
+          <p class="lead reveal">开启电脑模式后，语聊会先读当前窗口的 UI 自动化结构，再决定下一步；原生界面只发紧凑文本树，稀疏界面自动回退截图。每步操作后自适应等待并重新观察，直到完成任务并用自然语言总结结果。15 个工具、40 路多鼠标并发，还有实时流式、不会卡死的持久终端。</p>
           <div class="jump-links reveal">
             <a href="#tools">15 个工具</a>
             <a href="#structure">结构优先</a>
@@ -205,9 +205,9 @@
     <section class="section" id="terminal">
       <div class="container">
         <header class="section-head reveal">
-          <p class="kicker"><span>2.8.0</span> 内置终端</p>
-          <h2>持久终端，<br>手动与 AI 共用。</h2>
-          <p class="section-lede">输入框工具栏的终端按钮会打开内嵌面板，支持 PowerShell 与 CMD 一键切换。会话持久，cd 与环境变量保持；命令历史、停止命令、清空与刷新都在手边。</p>
+          <p class="kicker"><span>2.10.0</span> 防卡死终端</p>
+          <h2>持久终端，<br>实时流式，不再卡死。</h2>
+          <p class="section-lede">输入框工具栏的终端按钮会打开内嵌面板，支持 PowerShell 与 CMD 一键切换。2.10.0 改用非交互文件命令队列并逐行实时输出：Read-Host、Python <code>input()</code>、分页器会立即报错或 EOF，不再把会话卡到超时。</p>
         </header>
 
         <div class="split">
@@ -216,11 +216,17 @@
             <h2>不必离开语聊，<br>也能直接敲命令。</h2>
             <ul class="checks">
               <li>PowerShell 与 CMD 一键切换，启动目录跟随当前设置</li>
-              <li>会话持久：cd 与临时环境变量在多次命令间保留</li>
-              <li>命令历史 ↑ / ↓，Enter 运行，Shift+Enter 换行</li>
-              <li>停止当前命令（含子进程）、清空输出、刷新会话</li>
+              <li>会话持久：cd 与临时环境变量保留；<code>exit</code> 后自动重启会话</li>
+              <li>逐行实时流式输出：命令运行中即可看到首行，不再等结束</li>
+              <li>非交互防卡死：<code>Read-Host</code> / <code>python input()</code> / 分页器立即失败或 EOF</li>
+              <li>命令历史 ↑ / ↓、停止当前命令（含子进程）、清空与刷新</li>
+              <li>修复超时 / 重置后旧进程误杀、取消导致 busy、并发排队阻塞；前端自动核对状态自愈</li>
               <li>PowerShell 默认 UTF-8，CMD 使用 GBK 兼容中文输出</li>
             </ul>
+            <div class="terminal-banner">
+              <span class="tag">2.10.0 防卡死</span>
+              <span>终端命令改用非交互文件队列并实时流式输出：会等待人工输入的命令不再阻塞整个会话；超时、取消与并发竞态均已修复，CMD 会话同步受益。</span>
+            </div>
             <div class="terminal-banner">
               <span class="tag">AI 权限提示</span>
               <span>电脑模式下，AI 也可以通过 <code>terminal_run</code> 执行命令。命令以当前用户权限在本机运行；如在「Agent 与终端」中关闭「允许 AI 使用终端」，该工具将被禁用。</span>
@@ -322,7 +328,7 @@
       </div>
       <div class="footer-bottom">
         <p>© 2026–2027 VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可</p>
-        <p>v2.9.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
+        <p>v2.10.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
       </div>
     </div>
   </footer>

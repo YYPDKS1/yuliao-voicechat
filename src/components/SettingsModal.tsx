@@ -3537,10 +3537,10 @@ export function SettingsModal(props: SettingsModalProps) {
 
                 <div className="setting-row">
                   <div className="setting-row-text">
-                    <strong>随时语音打断（免点击）</strong>
-                    <span>通话中助手思考或说话时，直接开口说话即可打断并继续提问；关闭后仍可点击光球或「打断」。</span>
+                    <strong>全双工语音（随时开口打断）</strong>
+                    <span>通话中麦克风持续聆听：助手思考、说话、操作电脑或识别时，直接开口即可打断并继续说，短促的「停」「等等」也能识别。建议佩戴耳机或使用带回声消除的麦克风；关闭后仍可点击光球或「打断」。</span>
                   </div>
-                  <Switch checked={callBargeIn} onChange={setCallBargeIn} label="随时语音打断" />
+                  <Switch checked={callBargeIn} onChange={setCallBargeIn} label="全双工语音" />
                 </div>
                 <div className="setting-row">
                   <div className="setting-row-text">

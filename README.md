@@ -2,11 +2,11 @@
   <img src="docs/assets/icon.png" width="92" alt="语聊 VoiceChat 图标">
 </p>
 
-<h1 align="center">语聊 · VoiceChat 2.9.0</h1>
+<h1 align="center">语聊 · VoiceChat 2.10.0</h1>
 
 <p align="center"><strong>像打电话一样，和 AI 一起做事。</strong></p>
 
-<p align="center">Windows 桌面 AI 语音伙伴：24+ 服务商与自定义 API、本地离线语音、沉浸式语音通话、电脑模式、长期记忆、外部 Agent 与持久终端。</p>
+<p align="center">Windows 桌面 AI 语音伙伴：24+ 服务商与自定义 API、本地离线语音、全双工语音通话、电脑模式、长期记忆、外部 Agent 与防卡死持久终端。</p>
 
 <p align="center">
   <a href="https://yypdks1.github.io/yuliao-voicechat/">官网</a> ·
@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img alt="version 2.9.0" src="https://img.shields.io/badge/version-2.9.0-3b5bff?style=flat-square">
+  <img alt="version 2.10.0" src="https://img.shields.io/badge/version-2.10.0-3b5bff?style=flat-square">
   <img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-111111?style=flat-square">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-111111?style=flat-square">
   <img alt="local voice" src="https://img.shields.io/badge/voice-local--first-3b5bff?style=flat-square">
@@ -33,6 +33,13 @@
 | **电脑模式** | **外观定制** |
 | ![电脑模式](docs/assets/screenshots/computer-running.png) | ![外观定制](docs/assets/screenshots/appearance-frosted.png) |
 
+## 2.10.0 更新
+
+- **全双工语音通话**：通话期间麦克风、AudioContext 与 VAD 整场保持热状态，不再在「聆听 / 思考 / 说话 / 识别」之间反复切换采集管线；助手思考、朗读、操作电脑甚至转写上一句时，直接开口就能插话打断，短促的「停」「等等」也能在约 100 ms 内触发。VAD 单元测试覆盖 8 个场景（软音量短促打断、底噪自适应、预录保留开头音节、短暂噪声不锁死采集等）。
+- **打断失效修复**：触发门槛从 0.032 RMS / 连续 320 ms 降为自适应底噪阈值 / 100 ms 确认，并保留 500 ms 预录防止吞掉首字；转写等待阶段同样可被新语音打断并作废旧识别；麦克风断连、设备切换、AudioContext 挂起或回调停滞会自动恢复；设置页与通话界面增加「全双工」标识。
+- **内置终端防卡死**：PowerShell 会话改为非交互文件命令队列（stdin 为 NUL），`Read-Host`、`python input()`、分页器等会立即报错或 EOF 返回，不再把持久终端卡死到超时；命令输出逐行实时流式显示（不再等命令结束才一次性输出）；修复超时/重置后旧进程 EOF 误杀下一条命令、调用方取消（如语音打断 AI）导致终端永久 busy、并发命令排队阻塞等竞态；前端终端面板在 busy 时自动核对后端状态，漏收 WebSocket 事件也能自愈。CMD 会话同样享有超时/取消/竞态修复。
+- **验证**：后端 160 项单元测试通过；CallVad 8 项单元测试通过；真实 Electron 完整 E2E（25 步）新增「流式输出先于结束显示」「Read-Host 快速失败并可继续输入」「全双工徽标」等断言；冻结后端与轻量打包版验证通过。
+
 ## 2.9.0 更新
 
 - **F16 参考级音质**：Breeze TTS 2 新增 `q8_0`（默认，3.57 GB）与 `f16`（6.28 GB，不做量化）两档模型。F16 不随安装包附带，需先安装标准版 Breeze，再在「设置 → 语音 → 本地模型 → F16 参考级音质」下载约 5.85 GB 权重即可热切换；Q8_0 与 F16 可随时切换。
@@ -47,8 +54,8 @@
 
 | 版本 | 大小 | 内置模型 | 下载 |
 | --- | --- | --- | --- |
-| **轻量版（推荐）** | 138 MB | 不含本地模型；首次启动使用 Windows 系统语音或 API 语音，可在应用内下载模型 | [VoiceChat-Setup-2.9.0-Lite.exe](https://github.com/YYPDKS1/yuliao-voicechat/releases/download/v2.9.0/VoiceChat-Setup-2.9.0-Lite.exe) |
-| **完整版** | 3.41 GiB | 内置 Breeze TTS 2 Q8_0、Vulkan 运行时与 SenseVoice，安装后即离线可用 | [Releases v2.9.0](https://github.com/YYPDKS1/yuliao-voicechat/releases/tag/v2.9.0) |
+| **轻量版（推荐）** | 138 MB | 不含本地模型；首次启动使用 Windows 系统语音或 API 语音，可在应用内下载模型 | [VoiceChat-Setup-2.10.0-Lite.exe](https://github.com/YYPDKS1/yuliao-voicechat/releases/download/v2.10.0/VoiceChat-Setup-2.10.0-Lite.exe) |
+| **完整版** | 3.41 GiB | 内置 Breeze TTS 2 Q8_0、Vulkan 运行时与 SenseVoice，安装后即离线可用 | [Releases v2.10.0](https://github.com/YYPDKS1/yuliao-voicechat/releases/tag/v2.10.0) |
 
 - 两个版本功能一致，区别只在是否随包附带 Q8_0 与 SenseVoice；F16 参考级均为可选的应用内下载。
 - 系统要求：Windows 10 / 11 x64；建议 8 GB 以上内存。完整版安装后约 4.1 GiB，建议预留 8 GB；下载 F16 另需约 6.3 GB 空间并建议 8 GB 以上显存。
@@ -61,9 +68,9 @@
 
 | 文件 | 大小 |
 | --- | --- |
-| `VoiceChat-Setup-2.9.0.exe.001` | 1,830,648,486 字节 |
-| `VoiceChat-Setup-2.9.0.exe.002` | 1,830,648,486 字节 |
-| [Join-VoiceChat-Installer.ps1](https://github.com/YYPDKS1/yuliao-voicechat/releases/download/v2.9.0/Join-VoiceChat-Installer.ps1) | 合并并校验脚本 |
+| `VoiceChat-Setup-2.10.0.exe.001` | 1,830,169,249 字节 |
+| `VoiceChat-Setup-2.10.0.exe.002` | 1,830,169,249 字节 |
+| [Join-VoiceChat-Installer.ps1](https://github.com/YYPDKS1/yuliao-voicechat/releases/download/v2.10.0/Join-VoiceChat-Installer.ps1) | 合并并校验脚本 |
 
 把三个文件下载到同一目录，运行：
 
@@ -71,10 +78,10 @@
 powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1
 ```
 
-脚本会合并分卷、校验大小与 SHA-256，生成 `VoiceChat-Setup-2.9.0.exe`（已存在时加 `-Force` 覆盖）。
+脚本会合并分卷、校验大小与 SHA-256，生成 `VoiceChat-Setup-2.10.0.exe`（已存在时加 `-Force` 覆盖）。
 
-- 完整版 SHA-256：`0210C0C59BEA93E61791453F5C686BF03408ECB1849AF1E3D1EE49541C99AE2A`
-- 轻量版 SHA-256：`4282DA99210C93CED200F8E0B7F9044E149DBC349C4ABAECD564FCA192F64102`
+- 完整版 SHA-256：`9F158F29910B99B62FB8C5B67F0C9A6BBC8D2327578C195B819D08224C8D1D46`
+- 轻量版 SHA-256：`D76F6EB626FC0627808CBBE65D2E27C538F4DD258AD934BC4FA341A9DE034E34`
 - 全部版本：[Releases](https://github.com/YYPDKS1/yuliao-voicechat/releases)
 
 </details>
@@ -84,9 +91,9 @@ powershell -ExecutionPolicy Bypass -File .\Join-VoiceChat-Installer.ps1
 | 模块 | 能力 |
 | --- | --- |
 | **AI 对话** | 24+ 服务商与自定义 API；OpenAI 兼容 / Anthropic 原生两种协议；自动获取模型列表、草稿测试连接；DeepSeek 官方联网搜索、内联引用与参考来源；实时输出速度、缓存命中率与 API 余额 |
-| **语音** | 本地 SenseVoice 识别 + Breeze TTS 2 Q8_0 / F16 合成；12 种音色、7 种风格、参考音频克隆；全屏沉浸式通话、实时字幕、随时语音打断；Windows 系统语音与任意 OpenAI 兼容 API 语音 |
+| **语音** | 本地 SenseVoice 识别 + Breeze TTS 2 Q8_0 / F16 合成；12 种音色、7 种风格、参考音频克隆；全屏沉浸式全双工通话（麦克风持续热聆听、约 100 ms 语音插话打断）、实时字幕；Windows 系统语音与任意 OpenAI 兼容 API 语音 |
 | **电脑模式** | 15 个工具；UIA 结构优先观察、唯一元素引用与语义动作、`computer_batch`；40 路多鼠标并发（1 主 + 39 虚拟子鼠标）；透明浮层与紧急停止 `Ctrl+Alt+Esc` |
-| **Agent 与终端** | 接入 DeepSeek Harness（dsh）、Codex CLI、Claude Code、Gemini CLI、OpenCode、Qwen Code 与自定义 Agent（7 种）；内置持久 PowerShell / CMD 终端，AI 也可通过 `terminal_run` 执行命令 |
+| **Agent 与终端** | 接入 DeepSeek Harness（dsh）、Codex CLI、Claude Code、Gemini CLI、OpenCode、Qwen Code 与自定义 Agent（7 种）；内置持久 PowerShell / CMD 终端，非交互防卡死、实时流式输出与自动恢复，AI 也可通过 `terminal_run` 执行命令 |
 | **记忆与角色** | 全局长期记忆（自动提炼 + 显式「记住：…」）、5 套内置人设与自定义 `SOUL.md`、可读镜像文件，全部仅保存在本机 |
 | **外观** | 自定义背景与毛玻璃 / 液态玻璃、6 套整体配色、强调色、5 种 UI 风格（极简 / 圆润 / 硬朗 / 纸感 / 霓虹）；页面与弹窗 View Transition |
 | **轻量优先** | 轻量版 138 MB；应用内下载 Q8_0 / SenseVoice / F16，支持断点续传、SHA-256 校验与热加载；无需模型也可用系统语音或 API 语音 |

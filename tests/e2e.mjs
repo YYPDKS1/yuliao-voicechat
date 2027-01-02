@@ -1876,8 +1876,56 @@ async function main() {
       terminalText = await page5.locator('.terminal-entry').last().innerText();
       console.log('  terminal ps cwd:', JSON.stringify(terminalText));
       assert.match(terminalText, /C:\\Windows/);
+
+      // Live streaming: first line appears while the command is still running.
+      await page5.locator('[data-testid="terminal-input"]').fill('1..3 | ForEach-Object { Write-Output "tick$_"; Start-Sleep -Milliseconds 350 }');
+      await page5.locator('[data-testid="terminal-input"]').press('Enter');
+      await page5.waitForFunction(
+        () => {
+          const entries = document.querySelectorAll('.terminal-entry');
+          const last = entries[entries.length - 1];
+          return last?.getAttribute('data-status') === 'running' && (last.textContent || '').includes('tick1');
+        },
+        null,
+        { timeout: 5000 },
+      );
+      await page5.waitForFunction(
+        () => {
+          const entries = document.querySelectorAll('.terminal-entry');
+          const last = entries[entries.length - 1];
+          return last?.getAttribute('data-status') === 'success' && (last.textContent || '').includes('tick3');
+        },
+        null,
+        { timeout: 10000 },
+      );
+      console.log('  terminal live streaming OK');
       await sleep(200);
       await shot(page5, '30-terminal-powershell.png');
+
+      // Interactive prompt must fail fast instead of leaving the terminal stuck.
+      await page5.locator('[data-testid="terminal-input"]').fill("Read-Host '会卡住的提示'");
+      await page5.locator('[data-testid="terminal-input"]').press('Enter');
+      await page5.waitForFunction(
+        () => {
+          const entries = document.querySelectorAll('.terminal-entry');
+          const last = entries[entries.length - 1];
+          return last && last.getAttribute('data-status') !== 'running' && (last.textContent || '').includes('非交互模式');
+        },
+        null,
+        { timeout: 6000 },
+      );
+      await page5.locator('[data-testid="terminal-input"]').fill('Write-Output "after-prompt-ok"');
+      await page5.locator('[data-testid="terminal-input"]').press('Enter');
+      await page5.waitForFunction(
+        () => {
+          const entries = document.querySelectorAll('.terminal-entry');
+          const last = entries[entries.length - 1];
+          return last?.getAttribute('data-status') === 'success' && (last.textContent || '').includes('after-prompt-ok');
+        },
+        null,
+        { timeout: 10000 },
+      );
+      console.log('  terminal non-interactive fast fail + recovery OK');
 
       await page5.locator('[data-testid="terminal-switch-cmd"]').click();
       await page5.waitForFunction(
@@ -1889,7 +1937,11 @@ async function main() {
       await page5.locator('[data-testid="terminal-input"]').fill('echo CMD中文测试');
       await page5.locator('[data-testid="terminal-input"]').press('Enter');
       await page5.waitForFunction(
-        () => document.querySelectorAll('.terminal-entry[data-status="success"]').length >= 4,
+        () => {
+          const entries = document.querySelectorAll('.terminal-entry');
+          const last = entries[entries.length - 1];
+          return last?.getAttribute('data-status') === 'success' && (last.textContent || '').includes('CMD中文测试');
+        },
         null,
         { timeout: 15000 },
       );
@@ -1958,6 +2010,8 @@ async function main() {
       await page3.locator('.call-btn').click();
       await page3.waitForSelector('.voice-call[data-phase="listening"]', { timeout: 15000 });
       assert.equal(await page3.locator('.voice-call').getAttribute('data-barge-in'), 'on');
+      assert.equal(await page3.locator('.voice-call').getAttribute('data-duplex'), 'on');
+      assert.match(await page3.locator('[data-testid="call-duplex"]').innerText(), /全双工/);
       await page3.waitForFunction(
         (n) => document.querySelectorAll('.msg-user-bubble').length > n,
         beforeUsers,

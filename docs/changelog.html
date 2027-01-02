@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>更新日志 — 语聊 VoiceChat</title>
-  <meta name="description" content="语聊 VoiceChat 更新日志：从 2.0 到 2.9，F16 参考级音质、可调朗读长度、UIA 结构优先电脑模式、外部 Agent、持久终端、外观定制、联网搜索、长期记忆、参考音频克隆与 40 路多鼠标。">
+  <meta name="description" content="语聊 VoiceChat 更新日志：从 2.0 到 2.10，全双工语音通话、防卡死实时流式终端、F16 参考级音质、UIA 结构优先电脑模式、外部 Agent、持久终端、外观定制、联网搜索、长期记忆与 40 路多鼠标。">
   <meta name="theme-color" content="#ffffff">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
@@ -70,7 +70,7 @@
         <a href="changelog.html" aria-current="page">更新日志 <span>07</span></a>
       </nav>
       <div class="mobile-menu-foot">
-        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.9.0 <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.10.0 <span class="arr" aria-hidden="true">→</span></a>
         <a class="btn btn-ghost btn-block" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
       </div>
     </div>
@@ -82,9 +82,9 @@
         <div class="page-hero-copy" data-stagger>
           <p class="kicker reveal"><span>Changelog</span> 更新日志</p>
           <h1 class="reveal">一路长大，<br><span class="grad-text">仍然安静。</span></h1>
-          <p class="lead reveal">从 2.0 的电脑模式，到 2.9 的 F16 参考级音质与结构优先电脑模式。每一次更新，都只为了让这台桌面 AI 更懂你一点。</p>
+          <p class="lead reveal">从 2.0 的电脑模式，到 2.10 的全双工语音通话与防卡死终端。每一次更新，都只为了让这台桌面 AI 更懂你一点。</p>
           <div class="hero-actions reveal">
-            <a class="btn btn-primary" href="download.html">下载 2.9.0 <span class="arr" aria-hidden="true">→</span></a>
+            <a class="btn btn-primary" href="download.html">下载 2.10.0 <span class="arr" aria-hidden="true">→</span></a>
             <a class="btn btn-ghost" href="https://github.com/YYPDKS1/yuliao-voicechat/releases" target="_blank" rel="noopener">全部 Releases</a>
           </div>
         </div>
@@ -96,8 +96,27 @@
         <div class="timeline">
           <article class="log log--latest reveal">
             <div class="log-meta">
-              <span class="log-version">2.9.0</span>
+              <span class="log-version">2.10.0</span>
               <span class="log-date">Latest · 2027.01</span>
+            </div>
+            <div class="log-body">
+              <h2>全双工语音通话与防卡死终端</h2>
+              <p>通话改为整场热采集的全双工管线：麦克风、AudioContext 与 VAD 不再反复启停，思考、朗读、操作电脑甚至转写上一句时都能直接插话；确认窗口约 100 ms、自适应底噪阈值、500 ms 预录，并支持转写中打断、旧识别作废与断连自动恢复。内置终端改为非交互文件命令队列，<code>Read-Host</code> / <code>python input()</code> / 分页器立即失败或 EOF，输出逐行实时流式显示；修复超时 / 取消 / 并发竞态与 busy 卡死，前端自动核对状态自愈。</p>
+              <div class="log-tags">
+                <span class="tag">全双工</span><span class="tag">约 100 ms 打断</span><span class="tag">500 ms 预录</span><span class="tag">CallVad</span><span class="tag">防卡死终端</span><span class="tag">流式输出</span>
+              </div>
+              <div class="log-links">
+                <a class="link-arrow" href="voice.html#duplex">声音 · 全双工通话 <span class="arr" aria-hidden="true">→</span></a>
+                <a class="link-arrow" href="computer.html#terminal">电脑模式 · 防卡死终端 <span class="arr" aria-hidden="true">→</span></a>
+                <a class="link-arrow" href="download.html">下载 2.10.0 <span class="arr" aria-hidden="true">→</span></a>
+              </div>
+            </div>
+          </article>
+
+          <article class="log reveal">
+            <div class="log-meta">
+              <span class="log-version">2.9.0</span>
+              <span class="log-date">2027.01</span>
             </div>
             <div class="log-body">
               <h2>F16 参考级音质、可调朗读长度与结构优先电脑模式</h2>
@@ -286,7 +305,7 @@
         <a class="next-link reveal" href="download.html">
           <div class="next-copy">
             <span class="next-label">回到现在</span>
-            <span class="next-title">下载 VoiceChat 2.9.0。</span>
+            <span class="next-title">下载 VoiceChat 2.10.0。</span>
             <span class="next-sub">轻量版 138 MB，完整版 3.41 GiB，两个版本功能一致；F16 参考级可作为可选升级。</span>
           </div>
           <span class="next-arrow" aria-hidden="true">→</span>
@@ -333,7 +352,7 @@
       </div>
       <div class="footer-bottom">
         <p>© 2026–2027 VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可</p>
-        <p>v2.9.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
+        <p>v2.10.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
       </div>
     </div>
   </footer>

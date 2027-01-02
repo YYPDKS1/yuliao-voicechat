@@ -22,7 +22,7 @@ from providers import (
     public_providers,
 )
 
-APP_VERSION = "2.9.0"
+APP_VERSION = "2.10.0"
 
 TTS_ENGINES = ("breeze", "system", "api")
 ALLOWED_TTS_MODEL_QUALITIES = ("q8_0", "f16")

@@ -316,7 +316,7 @@ def test_memory_and_persona_api_lifecycle(tmp_path: Path):
         assert client.get("/api/memory").status_code == 401
 
         cfg = client.get("/api/config", headers=HEADERS).json()
-        assert cfg["version"] == "2.9.0"
+        assert cfg["version"] == "2.10.0"
         assert len(cfg["personas"]) == len(BUILTIN_PERSONAS)
         assert cfg["config"]["persona_id"] == DEFAULT_PERSONA_ID
         assert cfg["memories"] == [] and cfg["memory_stats"]["total"] == 0

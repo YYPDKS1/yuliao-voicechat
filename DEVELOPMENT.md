@@ -97,10 +97,10 @@ GitHub Release 单附件上限 2 GB，完整版约 3.41 GiB，因此发布为 `V
 
 ```powershell
 # 生成 SHA-256；再用任意二进制切分工具按字节对半切分为 .exe.001 / .exe.002
-Get-FileHash release\VoiceChat-Setup-2.9.0.exe -Algorithm SHA256
+Get-FileHash release\VoiceChat-Setup-2.10.0.exe -Algorithm SHA256
 
 # 验证合并脚本
-powershell -ExecutionPolicy Bypass -File scripts\Join-VoiceChat-Installer.ps1 -Directory release\parts-2.9.0
+powershell -ExecutionPolicy Bypass -File scripts\Join-VoiceChat-Installer.ps1 -Directory release\parts-2.10.0
 ```
 
 - 轻量版约 138 MB，作为单个 Release 附件上传，无需分卷。

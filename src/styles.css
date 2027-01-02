@@ -3411,6 +3411,21 @@ input[type="range"]:focus-visible {
   max-width: 36vw;
 }
 
+.voice-call-duplex-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
 .voice-call-win {
   justify-self: end;
 }

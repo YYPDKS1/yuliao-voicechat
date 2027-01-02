@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>声音 — 语聊 VoiceChat</title>
-  <meta name="description" content="语聊 VoiceChat 的声音能力：沉浸式语音通话、12 种预设音色、7 种声音风格、本地参考音频克隆，F16 参考级音质与 80–600 字可调朗读长度，以及 Breeze TTS 2、Windows 系统语音与 API 语音三种引擎。">
+  <meta name="description" content="语聊 VoiceChat 的声音能力：全双工语音通话约 100 ms 插话打断、12 种预设音色、7 种声音风格、本地参考音频克隆、F16 参考级音质与 80–600 字可调朗读长度，以及 Breeze TTS 2、Windows 系统语音与 API 语音三种引擎。">
   <meta name="theme-color" content="#ffffff">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:site_name" content="语聊 VoiceChat">
   <meta property="og:title" content="声音 — 语聊 VoiceChat">
-  <meta property="og:description" content="像打电话一样自然。F16 参考级音质、可调朗读长度、12 种音色、7 种风格、参考音频克隆与三种语音引擎。">
+  <meta property="og:description" content="像打电话一样自然。全双工语音通话、约 100 ms 插话打断、F16 参考级音质、12 种音色、7 种风格与三种语音引擎。">
   <meta property="og:url" content="https://yypdks1.github.io/yuliao-voicechat/voice.html">
   <meta property="og:image" content="https://yypdks1.github.io/yuliao-voicechat/assets/screenshots/call-speaking.png">
   <link rel="canonical" href="https://yypdks1.github.io/yuliao-voicechat/voice.html">
@@ -70,7 +70,7 @@
         <a href="changelog.html">更新日志 <span>07</span></a>
       </nav>
       <div class="mobile-menu-foot">
-        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.9.0 <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-primary btn-block" href="download.html">下载 VoiceChat 2.10.0 <span class="arr" aria-hidden="true">→</span></a>
         <a class="btn btn-ghost btn-block" href="https://github.com/YYPDKS1/yuliao-voicechat" target="_blank" rel="noopener">GitHub 源码</a>
       </div>
     </div>
@@ -82,9 +82,9 @@
         <div class="page-hero-copy" data-stagger>
           <p class="kicker reveal"><span>02</span> 声音</p>
           <h1 class="reveal">把声音，<br><span class="grad-text">留在本机。</span></h1>
-          <p class="lead reveal">从全屏沉浸式通话，到 12 种音色与 7 种风格；从 Q8_0 到 F16 参考级音质、80–600 字可调朗读长度，再到上传一段参考音频克隆声音、Windows 系统语音与 API 语音——三种引擎按设备和场景自由选择。</p>
+          <p class="lead reveal">全双工语音通话支持在思考、朗读、操作电脑与转写时随时插话；从 12 种音色与 7 种风格、Q8_0 到 F16 参考级音质、80–600 字可调朗读长度，再到参考音频克隆、Windows 系统语音与 API 语音——三种引擎按设备和场景自由选择。</p>
           <div class="jump-links reveal">
-            <a href="#call">沉浸式通话</a>
+            <a href="#duplex">全双工通话</a>
             <a href="#voices">12 种音色</a>
             <a href="#clone">参考音频克隆</a>
             <a href="#engines">三种引擎</a>
@@ -113,15 +113,15 @@
     <section class="section" id="call">
       <div class="container split split--flip">
         <div class="split-copy reveal">
-          <p class="kicker"><span>Immersive call</span> 沉浸式语音通话</p>
-          <h2>像打电话一样，<br>连续聊下去。</h2>
-          <p class="lead">进入通话后，光球会跟随你的声音起伏。你只管说，剩下的交给语聊：识别、思考、回答、朗读，再自动重新聆听。</p>
+          <p class="kicker"><span>2.10.0</span> 全双工语音通话</p>
+          <h2>像打电话一样，<br>随时插话聊下去。</h2>
+          <p class="lead">进入通话后，光球会跟随你的声音起伏。2.10.0 让麦克风、AudioContext 与 VAD 整场保持热状态：你只管说，思考、朗读、操作电脑甚至转写上一句时，都可以直接开口打断。</p>
           <ul class="checks">
             <li>停顿约 0.7 秒自动发送，回复流式显示为字幕并分句朗读</li>
-            <li>免点击打断：思考或朗读时直接开口就能接着说</li>
-            <li>朗读结束自动续听，可暂停 / 继续；Esc 挂断</li>
-            <li>通话记录完整保存在当前会话中</li>
-            <li>语音全程在本机识别与合成，或按你的设置走 API 语音</li>
+            <li>整场热采集 + 约 100 ms 打断确认；短促的「停」「等等」也能触发</li>
+            <li>保留 500 ms 预录不吞首字；转写上一句时也能直接插话，旧识别作废</li>
+            <li>麦克风断连、设备切换或回调停滞自动恢复；朗读结束自动续听，可暂停 / 继续</li>
+            <li>通话记录完整保存在当前会话；语音全程本机识别与合成，或按设置走 API 语音</li>
           </ul>
         </div>
         <div class="split-visual reveal">
@@ -136,6 +136,43 @@
             </figure>
           </div>
         </div>
+      </div>
+      <div class="container" id="duplex" style="margin-top: clamp(52px, 7vw, 88px)">
+        <header class="section-head reveal">
+          <p class="kicker"><span>2.10.0</span> 全双工语音</p>
+          <h2>不用等它说完，<br>开口就能打断。</h2>
+          <p class="section-lede">2.10.0 重写了通话采集与 VAD 状态机：麦克风、AudioContext 与 VAD 整场保持热状态，思考、朗读、操作电脑与转写上一句时都能直接插话；短促的「停」「等等」也能在约 100 ms 内触发。</p>
+        </header>
+        <div class="bento">
+          <article class="bento-card span-4 reveal">
+            <p class="kicker"><span>Hot pipeline</span></p>
+            <h3>整场热采集</h3>
+            <p>不再在「聆听 / 思考 / 说话 / 识别」之间反复启停麦克风与 AudioContext，开始与打断都更快，也不容易漏掉开头的音节。</p>
+            <ul class="checks checks--compact">
+              <li>持续采集 + VAD，500 ms 预录缓冲</li>
+              <li>新的 CallVad 状态机，8 项单元测试</li>
+            </ul>
+          </article>
+          <article class="bento-card span-4 reveal">
+            <p class="kicker"><span>~100 ms</span></p>
+            <h3>更快、更聪明的打断</h3>
+            <p>确认窗口从 320 ms 降到约 100 ms，改用自适应底噪阈值；说「停」「等等」这样短促的词也能稳定触发，同时减少环境噪声误打断。</p>
+            <ul class="checks checks--compact">
+              <li>500 ms 预录不吞首字</li>
+              <li>70 ms AEC 冷却，减少自打断</li>
+            </ul>
+          </article>
+          <article class="bento-card span-4 reveal">
+            <p class="kicker"><span>Always recover</span></p>
+            <h3>转写中可打断，断连自动恢复</h3>
+            <p>正在识别上一句时，新语音会作废旧识别并继续采集；麦克风断连、设备切换、AudioContext 挂起或回调停滞会自动恢复。通话界面与设置页显示「全双工」徽标。</p>
+            <ul class="checks checks--compact">
+              <li>旧识别作废，不丢新一句话</li>
+              <li>免点击打断仍可单独关闭</li>
+            </ul>
+          </article>
+        </div>
+        <p class="fineprint reveal" style="margin-top: 18px">免点击打断依赖 Chromium 声学回声消除（AEC）。外放音量过大或声卡不支持 AEC 时，可能自打断或不够灵敏；建议佩戴耳机，或在「设置 → 语音」关闭免点击打断（仍可手动点击光球 /「打断」）。</p>
       </div>
     </section>
 
@@ -283,7 +320,7 @@
           <div class="next-copy">
             <span class="next-label">下一章 · 03</span>
             <span class="next-title">电脑模式：看见屏幕，也替你动手。</span>
-            <span class="next-sub">15 个电脑工具、UIA 结构优先观察、40 路多鼠标并发，以及一个持久 PowerShell / CMD 终端。</span>
+            <span class="next-sub">15 个电脑工具、UIA 结构优先观察、40 路多鼠标并发，以及一个实时流式、不会卡死的持久终端。</span>
           </div>
           <span class="next-arrow" aria-hidden="true">→</span>
         </a>
@@ -329,7 +366,7 @@
       </div>
       <div class="footer-bottom">
         <p>© 2026–2027 VoiceChat · 代码以 MIT 许可发布，Breeze TTS 2 模型权重为非商用许可</p>
-        <p>v2.9.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
+        <p>v2.10.0 · Windows 10 / 11 x64 · 本页由 GitHub Pages 托管</p>
       </div>
     </div>
   </footer>

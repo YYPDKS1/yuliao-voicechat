@@ -152,6 +152,23 @@ export function TerminalPanel({ visible, onClose, onBusyChange }: TerminalPanelP
     return () => window.clearTimeout(timer);
   }, [visible, refreshState]);
 
+  // Self-heal if a terminal_done / terminal_state WS frame was missed or the
+  // socket reconnected: while the panel believes a command is running, confirm
+  // against the backend and release the busy state once it has finished.
+  useEffect(() => {
+    if (!visible || !meta.busy) return;
+    const timer = window.setInterval(() => {
+      void backend
+        .getTerminalState()
+        .then((res) => {
+          const state = res?.state;
+          if (state && !state.busy) mergeSnapshot(state);
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [visible, meta.busy, mergeSnapshot]);
+
   useEffect(() => {
     if (!visible) return;
     const el = bodyRef.current;

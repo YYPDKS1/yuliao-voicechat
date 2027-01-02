@@ -274,6 +274,101 @@ def test_terminal_manager_events_and_powershell_errors(tmp_path: Path):
 
 
 @needs_windows
+def test_terminal_manager_streams_output_and_fails_interactive_fast(tmp_path: Path):
+    async def scenario():
+        events = []
+        manager = TerminalManager(initial_shell="powershell", initial_cwd=str(tmp_path))
+        loop = asyncio.get_running_loop()
+
+        async def collect(payload):
+            events.append(payload)
+
+        manager.set_emitter(loop, collect)
+        try:
+            started = time.perf_counter()
+            task = asyncio.create_task(
+                manager.run_command(
+                    "1..3 | ForEach-Object { Write-Output \"tick$_\"; Start-Sleep -Milliseconds 280 }",
+                    timeout=15,
+                )
+            )
+            first_tick_at = None
+            while not task.done():
+                if any(e.get("type") == "terminal_output" and "tick1" in str(e.get("text")) for e in events):
+                    first_tick_at = time.perf_counter() - started
+                    break
+                await asyncio.sleep(0.03)
+            res = await task
+            total = time.perf_counter() - started
+            assert res["ok"] and "tick3" in res["output"], res
+            # Output must reach the UI before the command completes (live streaming).
+            assert first_tick_at is not None and first_tick_at < total - 0.3, (first_tick_at, total)
+
+            # PowerShell prompts fail immediately instead of holding the shell forever.
+            t0 = time.perf_counter()
+            prompt_res = await manager.run_command("Read-Host '请输入内容'", timeout=8)
+            assert time.perf_counter() - t0 < 5.0
+            assert prompt_res["status"] != "timeout" and prompt_res["ok"] is False, prompt_res
+            assert "非交互模式" in prompt_res["output"] or "[error]" in prompt_res["output"]
+
+            # Native program reading stdin also gets EOF instead of blocking.
+            t0 = time.perf_counter()
+            py = sys.executable.replace("'", "''")
+            native_res = await manager.run_command(f"& '{py}' -c \"input('wait?')\"", timeout=10)
+            assert time.perf_counter() - t0 < 5.0
+            assert native_res["status"] != "timeout", native_res
+
+            ok = await manager.run_command("Write-Output 'still-alive'", timeout=15)
+            assert ok["ok"] and "still-alive" in ok["output"], ok
+        finally:
+            manager.close()
+
+    asyncio.run(scenario())
+
+
+@needs_windows
+def test_terminal_manager_races_and_caller_cancel_release_busy(tmp_path: Path):
+    async def scenario():
+        manager = TerminalManager(initial_shell="powershell", initial_cwd=str(tmp_path))
+        try:
+            # Timeout then immediate new command (stale reader EOF must not poison it).
+            for i in range(3):
+                slow = await manager.run_command("Start-Sleep -Seconds 5", timeout=1)
+                assert slow["status"] == "timeout", slow
+                fast = await manager.run_command(f"Write-Output 'after-{i}'", timeout=15)
+                assert fast["ok"] and f"after-{i}" in fast["output"], fast
+
+            # A second command returns busy immediately instead of queueing behind the first.
+            slow_task = asyncio.create_task(manager.run_command("Start-Sleep -Seconds 4", timeout=10))
+            await asyncio.sleep(0.35)
+            t0 = time.perf_counter()
+            busy = await manager.run_command("Write-Output nope", timeout=5)
+            assert time.perf_counter() - t0 < 0.5
+            assert busy["ok"] is False and "正在执行" in busy["error"], busy
+            await manager.cancel_current("test stop")
+            cancelled = await slow_task
+            assert cancelled["status"] == "cancelled", cancelled
+
+            # Cancelling the caller (chat interrupt / socket close) must kill the
+            # running command and clear busy so the terminal never stays stuck.
+            task = asyncio.create_task(manager.run_command("Start-Sleep -Seconds 30", timeout=60))
+            await asyncio.sleep(0.45)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await asyncio.sleep(0.05)
+            snap = manager.snapshot(include_output=False)
+            assert snap["busy"] is False, snap
+            assert snap["history"][-1]["status"] == "cancelled", snap["history"][-1]
+            recovered = await manager.run_command("Write-Output 'recovered-caller-cancel'", timeout=15)
+            assert recovered["ok"] and "recovered-caller-cancel" in recovered["output"], recovered
+        finally:
+            manager.close()
+
+    asyncio.run(scenario())
+
+
+@needs_windows
 def test_terminal_manager_cmd_chinese_timeout_recovery(tmp_path: Path):
     async def scenario():
         manager = TerminalManager(initial_shell="cmd", initial_cwd=str(tmp_path))

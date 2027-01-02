@@ -646,6 +646,10 @@ export default function App() {
     callPhaseRef.current = 'transcribing';
     setCallPhase('transcribing');
     setTranscribing(true);
+    // Full-duplex: keep watching the microphone while ASR is running so a
+    // correction ("不是，我是说…") can interrupt the pending transcription.
+    if (configRef.current?.call_barge_in) callAudio.arm();
+    else callAudio.disarm();
     try {
       const res = await backend.transcribe(wavBase64);
       if (token !== transcriptTokenRef.current || readCallPhase() === 'off') return;
@@ -725,11 +729,18 @@ export default function App() {
 
   function handleCallBargeIn() {
     const p = callPhaseRef.current;
-    if (p !== 'thinking' && p !== 'speaking' && p !== 'working') return;
+    // Full-duplex barge-in works during thinking, speaking, computer work and
+    // even while the previous utterance is still being transcribed.
+    if (p !== 'thinking' && p !== 'speaking' && p !== 'working' && p !== 'transcribing') return;
     clearCallTimers();
     const target = callTargetMsgRef.current;
     const s = streamRef.current;
+    if (p === 'transcribing') {
+      setTranscribing(false);
+    }
     if (s && target && s.msgId === target) stopGeneratingRef.current();
+    computerBusyRef.current = false;
+    setComputerPreview((prev) => (prev && prev.running ? { ...prev, running: false } : prev));
     speechStopRef.current();
     transcriptTokenRef.current += 1;
     callSpeechStartedRef.current = false;

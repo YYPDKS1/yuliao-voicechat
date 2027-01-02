@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -42,6 +43,9 @@ MAX_COMMAND_CHARS = 8000
 MAX_OUTPUT_LINES = 800
 MAX_OUTPUT_CHARS = 160_000
 MAX_HISTORY = 60
+_PS_READY_MARKER = "__VC_READY__"
+_PS_QUEUE_FILE = "pending.txt"
+_PS_SCRIPT_FILE = "run-loop.ps1"
 
 
 def strip_ansi(text: str) -> str:
@@ -110,7 +114,16 @@ class TerminalManager:
         self._suppress_exit_token: str | None = None
         self._cfg_shell = self.shell
         self._cfg_cwd = initial_cwd or ""
+        self._pending_cfg: tuple[str, str] | None = None
         self._closed = False
+        # PowerShell reads commands from an atomically replaced file instead of
+        # stdin. Its own stdin is NUL, so native programs (python REPL, pause,
+        # Read-Host, pagers) get EOF / non-interactive errors instead of blocking
+        # the persistent shell forever.
+        self._queue_dir: str | None = None
+        self._queue_file: str | None = None
+        self._script_file: str | None = None
+        self._ready_event = threading.Event()
         atexit.register(self.close)
 
     # ------------------------------------------------------------ configuration
@@ -215,72 +228,170 @@ class TerminalManager:
         self._emit_threadsafe({"type": "terminal_state", "state": self.snapshot(include_output=False)})
 
     # ------------------------------------------------------------ process control
-    def _build_cmdline(self) -> list[str]:
+    def _build_cmdline(self, script_path: str | None = None) -> list[str]:
         if self.shell == "cmd":
             comspec = os.environ.get("COMSPEC") or "cmd.exe"
             return [comspec, "/D", "/Q", "/K", "prompt $G"]
         ps = shutil.which("powershell.exe") or shutil.which("powershell") or ""
         if not ps:
             ps = _POWERSHELL_EXE if Path(_POWERSHELL_EXE).exists() else "powershell.exe"
-        return [ps, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-Command", "-"]
+        if not script_path:
+            script_path = str(Path(self._queue_dir or ".") / _PS_SCRIPT_FILE)
+        return [
+            ps,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            script_path,
+        ]
+
+    def _write_ps_loop_script(self, queue_file: str) -> str:
+        escaped = queue_file.replace("'", "''")
+        return (
+            "$ErrorActionPreference = 'Stop'\r\n"
+            "$ProgressPreference = 'SilentlyContinue'\r\n"
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\r\n"
+            "$OutputEncoding = [System.Text.Encoding]::UTF8\r\n"
+            "function prompt { '' }\r\n"
+            f"$__vc_queue = '{escaped}'\r\n"
+            f"[Console]::Out.WriteLine('{_PS_READY_MARKER}')\r\n"
+            "while ($true) {\r\n"
+            "  if (Test-Path -LiteralPath $__vc_queue) {\r\n"
+            "    $__vc_raw = $null\r\n"
+            "    try {\r\n"
+            "      $__vc_raw = [System.IO.File]::ReadAllText($__vc_queue, [System.Text.Encoding]::UTF8)\r\n"
+            "      Remove-Item -LiteralPath $__vc_queue -Force -ErrorAction SilentlyContinue\r\n"
+            "    } catch { $__vc_raw = $null }\r\n"
+            "    if ($__vc_raw) {\r\n"
+            "      try { Invoke-Expression $__vc_raw } catch { [Console]::Out.WriteLine('[error] ' + $_.Exception.Message) }\r\n"
+            "    }\r\n"
+            "  }\r\n"
+            "  Start-Sleep -Milliseconds 15\r\n"
+            "}\r\n"
+        )
 
     def _ensure_started(self) -> None:
         with self._lock:
             if self._proc is not None and self._proc.poll() is None:
                 return
+            if self._proc is not None or self._queue_dir:
+                self._kill_process_locked()
             cwd = self.cwd if Path(self.cwd).is_dir() else str(Path.home())
             self.cwd = cwd
             env = os.environ.copy()
             env.update(
                 {
                     "PYTHONIOENCODING": "utf-8",
+                    "PYTHONUNBUFFERED": "1",
                     "NO_COLOR": "1",
                     "FORCE_COLOR": "0",
                     "CLICOLOR": "0",
                     "TERM": "dumb",
+                    "CI": "1",
+                    "PAGER": "cat",
+                    "GIT_PAGER": "cat",
+                    "GIT_EDITOR": "true",
+                    "GIT_TERMINAL_PROMPT": "0",
+                    "POWERSHELL_TELEMETRY_OPTOUT": "1",
+                    "NPM_CONFIG_YES": "true",
+                    "NPM_CONFIG_FUND": "false",
+                    "NPM_CONFIG_AUDIT": "false",
                 }
             )
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            self._proc = subprocess.Popen(
-                self._build_cmdline(),
-                cwd=cwd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=env,
-                bufsize=0,
-                creationflags=flags,
-            )
+            self._ready_event.clear()
+            queue_dir: str | None = None
+            script_path: str | None = None
+            try:
+                if self.shell == "powershell":
+                    queue_dir = tempfile.mkdtemp(prefix="vc-term-")
+                    queue_file = os.path.join(queue_dir, _PS_QUEUE_FILE)
+                    script_path = os.path.join(queue_dir, _PS_SCRIPT_FILE)
+                    Path(script_path).write_text(self._write_ps_loop_script(queue_file), encoding="utf-8-sig")
+                    self._queue_dir = queue_dir
+                    self._queue_file = queue_file
+                    self._script_file = script_path
+                    stdin_target: Any = subprocess.DEVNULL
+                else:
+                    self._queue_dir = None
+                    self._queue_file = None
+                    self._script_file = None
+                    stdin_target = subprocess.PIPE
+                self._proc = subprocess.Popen(
+                    self._build_cmdline(script_path),
+                    cwd=cwd,
+                    stdin=stdin_target,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=env,
+                    bufsize=0,
+                    creationflags=flags,
+                )
+            except Exception:
+                if queue_dir:
+                    shutil.rmtree(queue_dir, ignore_errors=True)
+                self._queue_dir = None
+                self._queue_file = None
+                self._script_file = None
+                raise
             proc = self._proc
             threading.Thread(target=self._read_stdout, args=(proc,), daemon=True, name="vc-term-out").start()
             threading.Thread(target=self._read_stderr, args=(proc,), daemon=True, name="vc-term-err").start()
             threading.Thread(target=self._wait_proc, args=(proc,), daemon=True, name="vc-term-wait").start()
             if self.shell == "powershell":
-                init = (
-                    "$ProgressPreference='SilentlyContinue'; "
-                    "$ErrorActionPreference='Stop'; "
-                    "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
-                    "$OutputEncoding=[System.Text.Encoding]::UTF8; "
-                    "function prompt { '' }"
-                )
-                self._write_locked(init + "\r\n")
-            time.sleep(0.35 if self.shell == "powershell" else 0.55)
+                if not self._ready_event.wait(timeout=10.0):
+                    alive = proc.poll() is None
+                    self._suppress_exit_token = None
+                    self._kill_process_locked()
+                    raise RuntimeError("PowerShell 终端启动超时" if alive else "PowerShell 终端启动失败")
+            else:
+                time.sleep(0.55)
 
     def _write_locked(self, text: str) -> None:
         proc = self._proc
-        if proc is None or proc.stdin is None or proc.poll() is not None:
+        if proc is None or proc.poll() is not None:
+            raise RuntimeError("终端进程未运行")
+        if self.shell == "powershell":
+            queue_file = self._queue_file
+            if not queue_file:
+                raise RuntimeError("终端命令队列不可用")
+            tmp = f"{queue_file}.{uuid.uuid4().hex[:6]}.tmp"
+            try:
+                with open(tmp, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(text)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, queue_file)
+            except Exception:
+                try:
+                    os.remove(tmp)
+                except Exception:
+                    pass
+                raise
+            return
+        if proc.stdin is None:
             raise RuntimeError("终端进程未运行")
         try:
-            data = text.encode("gbk") if self.shell == "cmd" else text.encode("utf-8")
+            data = text.encode("gbk")
         except UnicodeEncodeError:
-            data = text.encode("gbk", errors="replace") if self.shell == "cmd" else text.encode("utf-8", errors="replace")
+            data = text.encode("gbk", errors="replace")
         proc.stdin.write(data)
         proc.stdin.flush()
 
     def _kill_process_locked(self) -> None:
         proc = self._proc
         self._proc = None
+        self._ready_event.clear()
         _kill_tree(proc)
+        queue_dir = self._queue_dir
+        self._queue_dir = None
+        self._queue_file = None
+        self._script_file = None
+        if queue_dir:
+            shutil.rmtree(queue_dir, ignore_errors=True)
 
     def _read_stdout(self, proc: subprocess.Popen) -> None:
         try:
@@ -311,10 +422,14 @@ class TerminalManager:
 
     def _on_eof(self, proc: subprocess.Popen) -> None:
         with self._lock:
+            if self._proc is not proc:
+                # Stale reader thread from a process that timed out / was
+                # stopped / was reset. Never let its EOF poison a new command.
+                return
+            self._proc = None
+            self._ready_event.clear()
             token = self.current_token
             suppress = self._suppress_exit_token
-            if self._proc is proc:
-                self._proc = None
             if token is None or suppress == token:
                 return
             code = -1
@@ -329,6 +444,9 @@ class TerminalManager:
     # ------------------------------------------------------------ line handling
     def _on_line(self, proc: subprocess.Popen, line: str, stream: str) -> None:
         clean = strip_ansi(line).rstrip("\r")
+        if clean.strip() == _PS_READY_MARKER:
+            self._ready_event.set()
+            return
         with self._lock:
             if self._proc is not proc:
                 return
@@ -525,6 +643,8 @@ class TerminalManager:
         except (TypeError, ValueError):
             timeout = 90.0
         timeout = max(1.0, min(1800.0, timeout))
+        if self._run_lock.locked() or self.current_token is not None:
+            return {"ok": False, "error": "终端正在执行上一条命令，请等待它结束或先停止。"}
         async with self._run_lock:
             if self._closed:
                 return {"ok": False, "error": "终端已关闭。"}
@@ -533,7 +653,9 @@ class TerminalManager:
             loop = asyncio.get_running_loop()
             self._loop = loop
             try:
-                self._ensure_started()
+                await asyncio.to_thread(self._ensure_started)
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:
                 return {"ok": False, "error": f"无法启动终端：{exc}"}
             with self._lock:
@@ -542,11 +664,12 @@ class TerminalManager:
                 sentinel_token = token
                 if self.shell == "powershell":
                     code = base64.b64encode(command.encode("utf-8")).decode("ascii")
+                    # Stream output line-by-line (do not buffer the whole command
+                    # in $__vc_lines) so long-running commands show progress live.
                     payload_line = (
                         "$global:LASTEXITCODE=0; $__vc=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"
                         + code
-                        + "')); $__vc_ok=$true; $__vc_lines=@(); try { $__vc_lines = @(Invoke-Expression $__vc 6>&1 2>&1 | Out-String -Stream); $__vc_ok=$? } catch { [Console]::Out.WriteLine('[error] ' + $_.Exception.Message); $__vc_ok=$false }; "
-                        + "foreach ($__l in $__vc_lines) { if ($null -ne $__l -and ([string]$__l).Trim().Length -gt 0) { [Console]::Out.WriteLine([string]$__l) } }; "
+                        + "')); $__vc_ok=$true; try { Invoke-Expression $__vc 6>&1 2>&1 | Out-String -Stream | ForEach-Object { if ($null -ne $_ -and ([string]$_).Trim().Length -gt 0) { [Console]::Out.WriteLine([string]$_) } }; $__vc_ok=$? } catch { [Console]::Out.WriteLine('[error] ' + $_.Exception.Message); $__vc_ok=$false }; "
                         + "[Console]::Out.WriteLine(\"__VC_DONE_" + sentinel_token
                         + "__|$LASTEXITCODE|$($PWD.Path)|$__vc_ok\")\r\n"
                     )
@@ -600,6 +723,18 @@ class TerminalManager:
                         self._suppress_exit_token = token
                         self._kill_process_locked()
                         self._finish_locked(token, "timeout", -1, note=note)
+            except asyncio.CancelledError:
+                # The caller was interrupted (e.g. user stopped the AI reply or
+                # closed the socket). Kill the running command and clear the
+                # busy flag so the terminal can never be left permanently stuck.
+                with self._lock:
+                    if self.current_token == token:
+                        note = "命令已中断（调用方取消）。"
+                        self._append_locked(token, "system", note, emit=True)
+                        self._suppress_exit_token = token
+                        self._kill_process_locked()
+                        self._finish_locked(token, "cancelled", -1, note=note)
+                raise
             result = self._result_from_entry(entry)
             return result
 

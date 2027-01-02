@@ -54,7 +54,7 @@ function getPhaseCopy(
   modelLabel: string,
   bargeIn: boolean,
 ): PhaseCopy {
-  const interruptHint = bargeIn ? '直接开口说话即可打断，也可以点「打断」' : '点击光球或「打断」可以随时插话';
+  const interruptHint = bargeIn ? '全双工监听中 · 直接开口说话即可打断（短促的「停」也可以）' : '点击光球或「打断」可以随时插话';
   switch (phase) {
     case 'connecting':
       return {
@@ -69,7 +69,7 @@ function getPhaseCopy(
     case 'listening':
       return {
         label: '正在聆听',
-        hint: '直接说话，说完稍作停顿会自动发送',
+        hint: bargeIn ? '全双工聆听中 · 直接说话，说完稍作停顿会自动发送' : '直接说话，说完稍作停顿会自动发送',
         orbLabel: '说完了，立即发送',
         primaryLabel: '暂停',
         PrimaryIcon: Pause,
@@ -79,7 +79,7 @@ function getPhaseCopy(
     case 'transcribing':
       return {
         label: '正在识别…',
-        hint: 'SenseVoice 正在本地转写；点「打断」可以重说',
+        hint: bargeIn ? 'SenseVoice 正在本地转写 · 也可以直接开口重新说' : 'SenseVoice 正在本地转写；点「打断」可以重说',
         orbLabel: '打断并重说',
         primaryLabel: '打断',
         PrimaryIcon: Square,
@@ -225,6 +225,7 @@ export function VoiceCallOverlay({
       data-phase={phase}
       data-speech-phase={speechPhase}
       data-barge-in={bargeIn ? 'on' : 'off'}
+      data-duplex={bargeIn ? 'on' : 'off'}
       role="dialog"
       aria-modal="true"
       aria-label="沉浸式语音通话"
@@ -254,6 +255,15 @@ export function VoiceCallOverlay({
           <span className="voice-call-title-sub">
             {modelLabel} · {voiceName}
           </span>
+          {bargeIn ? (
+            <span
+              className="voice-call-duplex-badge"
+              data-testid="call-duplex"
+              title="全双工：助手思考、说话、操作电脑或识别时，麦克风都持续聆听，直接开口即可打断"
+            >
+              全双工
+            </span>
+          ) : null}
         </div>
         <div className="voice-call-win">
           <WindowControls />
@@ -398,7 +408,7 @@ export function VoiceCallOverlay({
       </footer>
 
       <div className="voice-call-footnote">
-        {bargeIn ? '连续对话 · 随时语音打断 · 语音全程在本机识别与合成 · Esc 结束通话' : '连续对话 · 随时打断 · 语音全程在本机识别与合成 · Esc 结束通话'}
+        {bargeIn ? '全双工 · 随时开口插话打断 · 语音全程在本机识别与合成 · Esc 结束通话' : '连续对话 · 随时打断 · 语音全程在本机识别与合成 · Esc 结束通话'}
       </div>
     </section>
   );
